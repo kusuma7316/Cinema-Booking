@@ -41,7 +41,7 @@ export default async function ProductionsPage() {
               <p className={styles.synopsis}>{production.synopsis}</p>
               <div className={styles.meta}>
                 <span>{production.runtimeMinutes} min</span>
-                {nextPerformance ? <time dateTime={nextPerformance.startsAt.toISOString()}>{nextPerformance.startsAt.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</time> : <span>Dates soon</span>}
+                {nextPerformance ? <time dateTime={nextPerformance.startsAt.toISOString()}>{nextPerformance.startsAt.toLocaleDateString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short" })}</time> : <span>Dates soon</span>}
               </div>
             </Link>
           );

@@ -36,12 +36,15 @@ docker compose down  # Stop the local PostgreSQL container
 
 ## How booking works
 
-1. The customer picks seats (Standard £10, Premium £15, VIP £20) and enters their name and email.
-2. `POST /api/reservations` validates the request, locks the chosen seats in PostgreSQL (`SELECT … FOR UPDATE`), re-reads prices from the database and creates a `PENDING_PAYMENT` reservation with a `KB-` booking reference and a pending payment.
-3. The seats are `HELD` for 10 minutes. Unpaid holds are released automatically the next time anyone views or books that performance.
-4. If two customers try for the same seat at once, exactly one succeeds; the other gets a "seat just taken" message. Repeating the same request (double-click, retry) returns the original reservation instead of creating another.
+1. The customer picks seats (Standard £10, Premium £15, VIP £20) for an upcoming performance and enters their name and email. Performances that have already started can't be booked or paid for.
+2. `POST /api/reservations` locks the chosen seats in PostgreSQL (`SELECT … FOR UPDATE`), re-reads prices from the database and creates a `PENDING_PAYMENT` reservation with a `KB-` booking reference. The seats are `HELD` for 10 minutes.
+3. The payment page (`/reservations/payment/<id>`) shows a countdown and two mock buttons. `POST /api/payments` re-checks the hold and show time, then either confirms the booking (seats `BOOKED`, payment `SUCCEEDED`) or records a failed attempt so the customer can retry while the hold lasts. No card details are collected.
+4. The confirmation page (`/reservations/confirmation/<id>`) is shown only for confirmed bookings and includes a digital ticket. Its QR code holds a random ticket code, never customer details.
+5. Unpaid holds are released automatically the next time anyone views, books or pays for that performance.
 
-Mock payment and the final confirmation page are the next step.
+Two customers can never hold or pay for the same seat, and repeating a request (double-click, retry) never creates a second reservation or payment. `npm run test:reservations` checks all of this against the running app.
+
+Booking and payment pages are reached by their unguessable reservation ID (guest checkout, no login), and times are shown in UK time (`Europe/London`).
 
 The database is local to Docker and contains fictional data only. The supplied seed script resets the project tables before inserting the baseline catalogue and seat inventory.
 

@@ -5,3 +5,9 @@
 .error { padding: 12px 14px; border-radius: 7px; color: #8a2a1d; background: #fbe9e5; }.error a { color: inherit; font-weight: 750; text-decoration: underline; }
 .success { display: grid; gap: 8px; padding: 22px; border-radius: 10px; background: #e7f2ea; }.success p { color: #2f6b45; font-size: .78rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }.card .success span { margin: 0; color: #33464d; line-height: 1.5; }
 .seatRow:last-child { border-bottom: 0; }
+.total { font-size: 1.35rem; }
+.countdown { display: flex; justify-content: space-between; align-items: baseline; padding: 16px 18px; border-radius: 9px; background: #14232a; color: #cbd8d5; }.countdown strong { color: #f3c76c; font-size: 1.9rem; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }.card .form .secondary { color: #1b2a31; background: transparent; box-shadow: inset 0 0 0 2px #b9c6c2; }.card .form .secondary:hover:not(:disabled) { box-shadow: inset 0 0 0 2px #9b6220; }
+.ticket { display: grid; grid-template-columns: auto 1fr; gap: 24px; align-items: center; padding: 22px; border: 2px dashed #b9c6c2; border-radius: 12px; }.ticket img { display: block; border-radius: 6px; background: #fff; }.ticket p { color: #9b6220; font-size: .72rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }.ticket h3 { margin: 6px 0 4px; font-size: 1.3rem; }.card .ticket span { margin-top: 4px; }
+@media (max-width: 520px) { .actions, .ticket { grid-template-columns: 1fr; } }
+.card .countdown span { margin: 0; color: #cbd8d5; }

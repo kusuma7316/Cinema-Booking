@@ -18,6 +18,19 @@ const post = async (body) => {
 const booking = (performanceSeatIds, { email = `${randomUUID()}@example.test`, key = randomUUID() } = {}) => ({
   performanceId, performanceSeatIds, customer: { displayName: "Test Customer", email }, idempotencyKey: key,
 });
+const pay = async (reservationId, outcome = "SUCCESS", idempotencyKey = randomUUID(), extra = {}) => {
+  const response = await fetch(`${baseUrl}/api/payments`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reservationId, outcome, idempotencyKey, ...extra }) });
+  return { status: response.status, body: await response.json() };
+};
+const hold = async (seats) => {
+  const { status, body } = await post(booking(seats));
+  assert.equal(status, 201);
+  return body.data;
+};
+const page = async (path) => {
+  const response = await fetch(`${baseUrl}${path}`);
+  return { status: response.status, html: await response.text() };
+};
 const query = async (sql, params) => (await pool.query(sql, params)).rows;
 const freeSeats = async (count, perf = performanceId) => {
   const rows = await query("SELECT id FROM performance_seats WHERE performance_id = $1 AND status = 'AVAILABLE' ORDER BY id LIMIT $2", [perf, count]);
@@ -37,7 +50,7 @@ const withPerformanceStarted = async (run) => {
 const seatStatus = async (id) => (await query("SELECT status FROM performance_seats WHERE id = $1", [id]))[0].status;
 
 async function cleanup() {
-  await query(`UPDATE performance_seats SET status = 'AVAILABLE' WHERE status = 'HELD' AND id IN (
+  await query(`UPDATE performance_seats SET status = 'AVAILABLE' WHERE status IN ('HELD', 'BOOKED') AND id IN (
     SELECT rs.performance_seat_id FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id JOIN customers c ON c.id = r.customer_id WHERE c.email LIKE '%@example.test')`);
   await query("DELETE FROM reservations WHERE customer_id IN (SELECT id FROM customers WHERE email LIKE '%@example.test')");
   await query("DELETE FROM customers WHERE email LIKE '%@example.test'");
@@ -127,6 +140,114 @@ const tests = {
     assert.equal((await post(booking([seat]))).status, 201);
     const [old] = await query("SELECT r.status, p.status AS payment FROM reservations r JOIN payments p ON p.reservation_id = r.id WHERE r.booking_reference = $1", [first.body.data.bookingReference]);
     assert.deepEqual(old, { status: "EXPIRED", payment: "FAILED" });
+  },
+
+  // ---- Step 3: mock payment ----
+  async "successful payment confirms the booking"() {
+    const seats = await freeSeats(2);
+    const reservation = await hold(seats);
+    const { status, body } = await pay(reservation.id);
+    assert.equal(status, 200);
+    assert.equal(body.data.paymentStatus, "SUCCEEDED");
+    const [row] = await query("SELECT status, ticket_code FROM reservations WHERE id = $1", [reservation.id]);
+    assert.equal(row.status, "CONFIRMED");
+    assert.match(row.ticket_code, /^[0-9a-f]{32}$/);
+    for (const seat of seats) assert.equal(await seatStatus(seat), "BOOKED");
+    const confirmation = await page(`/reservations/confirmation/${reservation.id}`);
+    assert.equal(confirmation.status, 200);
+    assert.ok(confirmation.html.includes(reservation.bookingReference) && confirmation.html.includes(body.data.paymentReference));
+    assert.ok(!confirmation.html.includes(row.ticket_code), "ticket code should only be inside the QR image");
+  },
+  async "failed payment keeps the hold, and a retry can succeed"() {
+    const [seat] = await freeSeats(1);
+    const reservation = await hold([seat]);
+    const failedAttempt = await pay(reservation.id, "FAILURE");
+    assert.equal(failedAttempt.body.data.paymentStatus, "FAILED");
+    assert.equal((await query("SELECT status FROM reservations WHERE id = $1", [reservation.id]))[0].status, "PENDING_PAYMENT");
+    assert.equal(await seatStatus(seat), "HELD");
+    assert.equal((await pay(reservation.id)).body.data.paymentStatus, "SUCCEEDED");
+    const payments = await query("SELECT status FROM payments WHERE reservation_id = $1 ORDER BY created_at", [reservation.id]);
+    assert.deepEqual(payments.map((row) => row.status), ["FAILED", "SUCCEEDED"]);
+    assert.equal(await seatStatus(seat), "BOOKED");
+  },
+  async "payment after the hold expires is rejected and seats are released"() {
+    const [seat] = await freeSeats(1);
+    const reservation = await hold([seat]);
+    await query("UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id = $1", [reservation.id]);
+    assert.equal((await pay(reservation.id)).status, 409);
+    assert.equal((await query("SELECT status FROM reservations WHERE id = $1", [reservation.id]))[0].status, "EXPIRED");
+    assert.equal(await seatStatus(seat), "AVAILABLE");
+  },
+  async "payment after the show starts is rejected"() {
+    const [seat] = await freeSeats(1);
+    const reservation = await hold([seat]);
+    await withPerformanceStarted(async () => assert.equal((await pay(reservation.id)).status, 409));
+    assert.equal(await seatStatus(seat), "HELD");
+  },
+  async "repeated payment request is idempotent"() {
+    const reservation = await hold(await freeSeats(1));
+    const key = randomUUID();
+    const first = await pay(reservation.id, "SUCCESS", key);
+    const second = await pay(reservation.id, "SUCCESS", key);
+    assert.deepEqual([first.status, second.status], [200, 200]);
+    assert.equal(first.body.data.paymentReference, second.body.data.paymentReference);
+  },
+  async "double-click payment makes one successful payment"() {
+    const reservation = await hold(await freeSeats(1));
+    const key = randomUUID();
+    const results = await Promise.all([pay(reservation.id, "SUCCESS", key), pay(reservation.id, "SUCCESS", key)]);
+    assert.deepEqual(results.map((r) => r.body.data.paymentStatus), ["SUCCEEDED", "SUCCEEDED"]);
+    const [{ count }] = await query("SELECT count(*)::int AS count FROM payments WHERE reservation_id = $1 AND status = 'SUCCEEDED'", [reservation.id]);
+    assert.equal(count, 1);
+  },
+  async "simultaneous payments: only one transition"() {
+    const reservation = await hold(await freeSeats(1));
+    const results = await Promise.all([pay(reservation.id), pay(reservation.id), pay(reservation.id, "FAILURE")]);
+    const succeeded = results.filter((r) => r.body.data?.paymentStatus === "SUCCEEDED");
+    assert.equal(succeeded.length, 1);
+    const [{ count }] = await query("SELECT count(*)::int AS count FROM payments WHERE reservation_id = $1 AND status = 'SUCCEEDED'", [reservation.id]);
+    assert.equal(count, 1);
+  },
+  async "payment that can't complete leaves nothing half-done"() {
+    const [a, b] = await freeSeats(2);
+    const reservation = await hold([a, b]);
+    await query("UPDATE performance_seats SET status = 'BLOCKED' WHERE id = $1", [b]);
+    assert.equal((await pay(reservation.id)).status, 409);
+    const [row] = await query("SELECT r.status, p.status AS payment FROM reservations r JOIN payments p ON p.reservation_id = r.id WHERE r.id = $1", [reservation.id]);
+    assert.deepEqual(row, { status: "PENDING_PAYMENT", payment: "PENDING" });
+    assert.equal(await seatStatus(a), "HELD");
+    await query("UPDATE performance_seats SET status = 'HELD' WHERE id = $1", [b]);
+  },
+  async "amount sent by the browser is ignored"() {
+    const reservation = await hold(await freeSeats(2));
+    const { body } = await pay(reservation.id, "SUCCESS", randomUUID(), { amount: "0.01" });
+    assert.equal(body.data.amount, reservation.total);
+    const [{ amount }] = await query("SELECT amount::text FROM payments WHERE reservation_id = $1 AND status = 'SUCCEEDED'", [reservation.id]);
+    assert.equal(amount, reservation.total);
+  },
+  async "unknown booking URLs are not found"() {
+    assert.equal((await pay(randomUUID())).status, 404);
+    for (const path of [`/reservations/payment/${randomUUID()}`, `/reservations/confirmation/${randomUUID()}`, "/reservations/payment/not-a-uuid"]) {
+      // Pages stream, so Next.js may send 200 + noindex before notFound() runs; what matters is the not-found content.
+      const { status, html } = await page(path);
+      assert.ok(status === 404 || (html.includes("This page could not be found") && html.includes("noindex")), path);
+    }
+  },
+  async "unpaid booking never shows a confirmation"() {
+    const reservation = await hold(await freeSeats(1));
+    const { html } = await page(`/reservations/confirmation/${reservation.id}`);
+    assert.ok(html.includes(`NEXT_REDIRECT;replace;/reservations/payment/${reservation.id}`), "should redirect to payment");
+    assert.ok(!html.includes("Payment successful") && !html.includes(reservation.bookingReference));
+  },
+  async "two customers can never both pay for the same seat"() {
+    const [seat] = await freeSeats(1);
+    const first = await hold([seat]);
+    await query("UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id = $1", [first.id]);
+    const second = await hold([seat]);
+    const results = await Promise.all([pay(first.id), pay(second.id)]);
+    assert.deepEqual(results.map((r) => r.status), [409, 200]);
+    const [{ count }] = await query("SELECT count(*)::int AS count FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id WHERE rs.performance_seat_id = $1 AND r.status = 'CONFIRMED'", [seat]);
+    assert.equal(count, 1);
   },
 };
 

@@ -34,8 +34,8 @@ export default async function ProductionPage({ params }: { params: Promise<{ pro
         <div><p>Choose a performance</p><h2 id="performances-title">Upcoming dates</h2></div>
         {production.performances.map((performance) => (
           <Link key={performance.id} href={`/performances/${performance.id}`} className={styles.performance}>
-            <time dateTime={performance.startsAt.toISOString()}>{performance.startsAt.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</time>
-            <span>{performance.startsAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span>
+            <time dateTime={performance.startsAt.toISOString()}>{performance.startsAt.toLocaleDateString("en-GB", { timeZone: "Europe/London", weekday: "long", day: "numeric", month: "long" })}</time>
+            <span>{performance.startsAt.toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })}</span>
             <span>{performance.auditorium.venue.name} · {performance.auditorium.name}</span>
             <b>Choose seats →</b>
           </Link>

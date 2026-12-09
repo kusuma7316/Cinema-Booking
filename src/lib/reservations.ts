@@ -135,3 +135,83 @@ export async function createReservation(input: ReservationRequest) {
     throw error;
   }
 }
+
+export const paymentRequestSchema = z.object({
+  reservationId: z.uuid(),
+  outcome: z.enum(["SUCCESS", "FAILURE"]),
+  idempotencyKey: z.string().trim().min(8).max(100),
+});
+
+export type PaymentRequest = z.infer<typeof paymentRequestSchema>;
+
+// Mock payment. The browser only chooses the simulated outcome; amounts and every status change come from the database.
+export async function payReservation(input: PaymentRequest) {
+  const target = await db.reservation.findUnique({ where: { id: input.reservationId }, select: { performanceId: true } });
+  if (!target) throw new BookingError("Reservation not found.", 404);
+  await releaseExpiredHolds(db, target.performanceId);
+
+  return db.$transaction(async (tx) => {
+    // Lock order matches the rest of the app (reservation, then seats), so payments and bookings can't deadlock.
+    const [reservation] = await tx.$queryRaw<{ status: string; expired: boolean; started: boolean }[]>`
+      SELECT r.status::text, r.expires_at <= now() AS expired, p.starts_at <= now() AS started
+      FROM reservations r JOIN performances p ON p.id = r.performance_id
+      WHERE r.id = ${input.reservationId}::uuid
+      FOR UPDATE OF r`;
+
+    // Same attempt sent twice (double-click, retry): return what happened the first time.
+    const previous = await tx.payment.findUnique({
+      where: { reservationId_idempotencyKey: { reservationId: input.reservationId, idempotencyKey: input.idempotencyKey } },
+    });
+    if (previous) return { reservationStatus: reservation.status, paymentStatus: previous.status, paymentReference: previous.reference, amount: previous.amount.toFixed(2) };
+
+    if (reservation.status === "CONFIRMED") throw new BookingError("This booking has already been paid.", 409);
+    if (reservation.status !== "PENDING_PAYMENT" || reservation.expired) {
+      throw new BookingError("Your seat hold has expired. Please choose your seats again.", 409);
+    }
+    if (reservation.started) throw new BookingError("This performance has already started and can no longer be paid for.", 409);
+
+    // Exactly one PENDING payment exists while a reservation awaits payment (created with the hold, renewed after each failure).
+    const pending = await tx.payment.findFirstOrThrow({ where: { reservationId: input.reservationId, status: "PENDING" } });
+
+    if (input.outcome === "FAILURE") {
+      await tx.payment.update({ where: { id: pending.id }, data: { status: "FAILED", idempotencyKey: input.idempotencyKey } });
+      await tx.payment.create({ data: { reservationId: input.reservationId, amount: pending.amount, reference: newReference("PAY") } });
+      return { reservationStatus: "PENDING_PAYMENT", paymentStatus: "FAILED", paymentReference: pending.reference, amount: pending.amount.toFixed(2) };
+    }
+
+    const seats = await tx.$queryRaw<{ status: string }[]>`
+      SELECT ps.status::text FROM performance_seats ps
+      JOIN reservation_seats rs ON rs.performance_seat_id = ps.id
+      WHERE rs.reservation_id = ${input.reservationId}::uuid AND rs.status = 'ACTIVE'
+      ORDER BY ps.id FOR UPDATE OF ps`;
+    if (!seats.length || seats.some((seat) => seat.status !== "HELD")) {
+      throw new BookingError("Your seats are no longer held. Please choose your seats again.", 409);
+    }
+
+    await tx.payment.update({ where: { id: pending.id }, data: { status: "SUCCEEDED", idempotencyKey: input.idempotencyKey } });
+    await tx.reservation.update({ where: { id: input.reservationId }, data: { status: "CONFIRMED", ticketCode: randomBytes(16).toString("hex") } });
+    await tx.performanceSeat.updateMany({
+      where: { reservationSeats: { some: { reservationId: input.reservationId, status: "ACTIVE" } } },
+      data: { status: "BOOKED", version: { increment: 1 } },
+    });
+    return { reservationStatus: "CONFIRMED", paymentStatus: "SUCCEEDED", paymentReference: pending.reference, amount: pending.amount.toFixed(2) };
+  });
+}
+
+export async function getReservationDetails(id: string) {
+  if (!z.uuid().safeParse(id).success) return null;
+  return db.reservation.findUnique({
+    where: { id },
+    include: {
+      customer: true,
+      performance: { include: { production: true, auditorium: { include: { venue: true } } } },
+      seats: { include: { performanceSeat: { include: { seat: true } } } },
+      payments: { orderBy: { createdAt: "asc" } },
+    },
+  });
+}
+
+export type ReservationDetails = NonNullable<Awaited<ReturnType<typeof getReservationDetails>>>;
+
+export const holdRemainingMs = (reservation: { status: string; expiresAt: Date | null }) =>
+  reservation.status === "PENDING_PAYMENT" && reservation.expiresAt ? Math.max(0, reservation.expiresAt.getTime() - Date.now()) : 0;

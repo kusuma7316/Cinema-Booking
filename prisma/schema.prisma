@@ -143,6 +143,7 @@ model Reservation {
   bookingReference String            @unique @map("booking_reference")
   idempotencyKey   String?           @map("idempotency_key")
   expiresAt        DateTime?         @map("expires_at") @db.Timestamptz(6)
+  ticketCode       String?           @unique @map("ticket_code")
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
   customer         Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
@@ -171,15 +172,16 @@ model ReservationSeat {
 }
 
 model Payment {
-  id            String        @id @default(uuid()) @db.Uuid
-  reservationId String        @map("reservation_id") @db.Uuid
-  amount        Decimal       @db.Decimal(10, 2)
-  status        PaymentStatus @default(PENDING)
-  reference     String        @unique
-  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  reservation   Reservation   @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  id             String        @id @default(uuid()) @db.Uuid
+  reservationId  String        @map("reservation_id") @db.Uuid
+  amount         Decimal       @db.Decimal(10, 2)
+  status         PaymentStatus @default(PENDING)
+  reference      String        @unique
+  idempotencyKey String?       @map("idempotency_key")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  reservation    Reservation   @relation(fields: [reservationId], references: [id], onDelete: Cascade)
 
-  @@index([reservationId])
+  @@unique([reservationId, idempotencyKey])
   @@map("payments")
 }

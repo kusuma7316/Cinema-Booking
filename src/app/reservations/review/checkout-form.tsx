@@ -1,21 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
-import styles from "./page.module.css";
+import styles from "../reservations.module.css";
 
-type Reservation = { bookingReference: string; expiresAt: string; total: string; seats: { label: string }[] };
 type State =
   | { status: "idle" | "submitting" }
-  | { status: "error"; message: string; seatsTaken: boolean }
-  | { status: "held"; reservation: Reservation };
-
-const currency = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
+  | { status: "error"; message: string; seatsTaken: boolean };
 
 export function CheckoutForm({ performanceId, performanceSeatIds }: { performanceId: string; performanceSeatIds: string[] }) {
   // One key per checkout: a double-click or retry returns the same reservation instead of creating a second.
   const [idempotencyKey] = useState(() => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
+  const router = useRouter();
   const [state, setState] = useState<State>({ status: "idle" });
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -35,25 +33,11 @@ export function CheckoutForm({ performanceId, performanceSeatIds }: { performanc
         body: JSON.stringify({ performanceId, performanceSeatIds, customer: { displayName: form.get("displayName"), email }, idempotencyKey }),
       });
       const body = await response.json();
-      if (response.ok) setState({ status: "held", reservation: body.data });
+      if (response.ok) router.push(`/reservations/payment/${body.data.id}`);
       else setState({ status: "error", message: body.issues?.[0]?.message ?? body.error, seatsTaken: response.status === 409 });
     } catch {
       setState({ status: "error", message: "We couldn't reach the booking service. Please try again.", seatsTaken: false });
     }
-  }
-
-  if (state.status === "held") {
-    const { reservation } = state;
-    return (
-      <div className={styles.success} role="status">
-        <p>Seats held</p>
-        <h3>Booking reference {reservation.bookingReference}</h3>
-        <span>
-          {reservation.seats.map((seat) => seat.label).join(", ")} · {currency.format(Number(reservation.total))}. Your seats are held until{" "}
-          {new Date(reservation.expiresAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}. Payment is the next step.
-        </span>
-      </div>
-    );
   }
 
   return (
@@ -68,7 +52,7 @@ export function CheckoutForm({ performanceId, performanceSeatIds }: { performanc
         </p>
       )}
       <button type="submit" disabled={state.status === "submitting"}>{state.status === "submitting" ? "Reserving…" : "Confirm reservation"}</button>
-      <small>We&apos;ll hold your seats for 10 minutes while you pay.</small>
+      <small>We&apos;ll hold your seats for 10 minutes while you pay on the next screen.</small>
     </form>
   );
 }
