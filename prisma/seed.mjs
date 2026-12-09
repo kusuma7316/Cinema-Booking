@@ -4,6 +4,8 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const venueId = "00000000-0000-4000-8000-000000000001";
 const auditoriumId = "00000000-0000-4000-8000-000000000002";
 
+// Shows are 1, 3, 5 and 7 days from today at 19:30 UTC, so the seed data never goes stale.
+const today = new Date();
 const priceByCategory = { STANDARD: "10.00", PREMIUM: "15.00", VIP: "20.00" };
 
 const productions = [
@@ -51,7 +53,7 @@ async function seed() {
 
     for (const [index, production] of productions.entries()) {
       const performanceId = `00000000-0000-4000-8000-${String(index + 201).padStart(12, "0")}`;
-      const startsAt = new Date(Date.UTC(2026, 11, 5 + index * 2, 19, 30));
+      const startsAt = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 1 + index * 2, 19, 30));
       const endsAt = new Date(startsAt.getTime() + production[4] * 60_000);
       await client.query(
         "INSERT INTO performances (id, production_id, auditorium_id, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5)",

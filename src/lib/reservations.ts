@@ -82,8 +82,9 @@ export async function createReservation(input: ReservationRequest) {
         ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
         RETURNING id::text`;
 
-      const performance = await tx.performance.findUnique({ where: { id: input.performanceId }, select: { status: true } });
+      const performance = await tx.performance.findUnique({ where: { id: input.performanceId }, select: { status: true, startsAt: true } });
       if (performance?.status !== "SCHEDULED") throw new BookingError("This performance is not available for booking.", 404);
+      if (performance.startsAt <= new Date()) throw new BookingError("This performance has already started and can no longer be booked.", 409);
 
       await releaseExpiredHolds(tx, input.performanceId);
 

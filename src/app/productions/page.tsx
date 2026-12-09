@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { connection } from "next/server";
 
 import { db } from "@/lib/db";
 import styles from "./page.module.css";
@@ -6,11 +7,12 @@ import styles from "./page.module.css";
 export const instant = false;
 
 export default async function ProductionsPage() {
+  await connection(); // render per request: "upcoming" depends on the current time
   const productions = await db.production.findMany({
     where: { active: true },
     include: {
       performances: {
-        where: { status: "SCHEDULED" },
+        where: { status: "SCHEDULED", startsAt: { gt: new Date() } },
         orderBy: { startsAt: "asc" },
         take: 1,
       },

@@ -24,6 +24,16 @@ const freeSeats = async (count, perf = performanceId) => {
   assert.equal(rows.length, count, "not enough free seats, run npm run db:seed on a dev database");
   return rows.map((row) => row.id);
 };
+// Moves the test performance one minute into the past, then puts it back.
+const withPerformanceStarted = async (run) => {
+  const [{ starts_at: original }] = await query("SELECT starts_at FROM performances WHERE id = $1", [performanceId]);
+  await query("UPDATE performances SET starts_at = now() - interval '1 minute' WHERE id = $1", [performanceId]);
+  try {
+    await run();
+  } finally {
+    await query("UPDATE performances SET starts_at = $2 WHERE id = $1", [performanceId, original]);
+  }
+};
 const seatStatus = async (id) => (await query("SELECT status FROM performance_seats WHERE id = $1", [id]))[0].status;
 
 async function cleanup() {
@@ -45,6 +55,11 @@ const tests = {
     const [payment] = await query("SELECT p.amount::text, p.status FROM payments p JOIN reservations r ON r.id = p.reservation_id WHERE r.booking_reference = $1", [body.data.bookingReference]);
     assert.deepEqual(payment, { amount: sum, status: "PENDING" });
     for (const seat of seats) assert.equal(await seatStatus(seat), "HELD");
+  },
+  async "performance that has started is rejected"() {
+    const [seat] = await freeSeats(1);
+    await withPerformanceStarted(async () => assert.equal((await post(booking([seat]))).status, 409));
+    assert.equal(await seatStatus(seat), "AVAILABLE");
   },
   async "invalid email is rejected"() {
     const { status } = await post(booking(await freeSeats(1), { email: "not-an-email" }));

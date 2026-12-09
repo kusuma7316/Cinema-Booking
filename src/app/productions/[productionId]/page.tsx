@@ -12,7 +12,7 @@ export default async function ProductionPage({ params }: { params: Promise<{ pro
     where: { id: productionId },
     include: {
       performances: {
-        where: { status: "SCHEDULED" },
+        where: { status: "SCHEDULED", startsAt: { gt: new Date() } },
         include: { auditorium: { include: { venue: true } } },
         orderBy: { startsAt: "asc" },
       },
