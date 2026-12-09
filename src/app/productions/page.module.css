@@ -1,0 +1,15 @@
+.page { min-height: 100vh; padding: 0 24px 64px; color: #1b2a31; background: #f7f4ed; }
+.header, .intro, .grid { width: min(1120px, 100%); margin: 0 auto; }
+.header { display: flex; justify-content: space-between; align-items: center; padding: 28px 0 72px; }
+.brand { font-weight: 800; letter-spacing: -.03em; }
+.back { color: #40545e; text-decoration: underline; text-underline-offset: 5px; }
+.intro { max-width: 1120px; margin-bottom: 44px; }
+.intro > p, .type { color: #9b6220; font-size: .78rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.intro h1 { max-width: 650px; margin: 12px 0 14px; font-size: clamp(2.8rem, 7vw, 5.5rem); line-height: .96; letter-spacing: -.07em; }
+.intro span { color: #52646c; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.card { display: flex; flex-direction: column; min-height: 270px; padding: 28px; border: 1px solid #ced6d6; border-radius: 10px; background: #fffefa; }
+.card h2 { margin: 14px 0 12px; font-size: 1.8rem; letter-spacing: -.05em; }
+.synopsis { color: #52646c; line-height: 1.55; }
+.meta { display: flex; justify-content: space-between; margin-top: auto; padding-top: 30px; color: #52646c; font-size: .9rem; }
+@media (max-width: 640px) { .header { padding: 20px 0 50px; } .grid { grid-template-columns: 1fr; } .card { min-height: 240px; } }

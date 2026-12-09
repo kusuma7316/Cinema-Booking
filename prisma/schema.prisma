@@ -1,0 +1,158 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ProductionType {
+  FILM
+  THEATRE
+}
+
+enum PerformanceStatus {
+  SCHEDULED
+  CANCELLED
+  COMPLETED
+}
+
+enum PerformanceSeatStatus {
+  AVAILABLE
+  BOOKED
+  BLOCKED
+}
+
+enum ReservationStatus {
+  CONFIRMED
+  CANCELLED
+}
+
+enum ReservationSeatStatus {
+  ACTIVE
+  CANCELLED
+  RELEASED
+}
+
+model Customer {
+  id           String        @id @default(uuid()) @db.Uuid
+  displayName  String        @map("display_name")
+  email        String        @unique
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  reservations Reservation[]
+
+  @@map("customers")
+}
+
+model Venue {
+  id           String       @id @default(uuid()) @db.Uuid
+  name         String
+  addressLabel String       @map("address_label")
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  auditoriums  Auditorium[]
+
+  @@map("venues")
+}
+
+model Auditorium {
+  id           String        @id @default(uuid()) @db.Uuid
+  venueId      String        @map("venue_id") @db.Uuid
+  name         String
+  capacity     Int
+  venue        Venue         @relation(fields: [venueId], references: [id], onDelete: Restrict)
+  seats        Seat[]
+  performances Performance[]
+
+  @@unique([venueId, name])
+  @@map("auditoriums")
+}
+
+model Seat {
+  id               String            @id @default(uuid()) @db.Uuid
+  auditoriumId     String            @map("auditorium_id") @db.Uuid
+  rowLabel         String            @map("row_label")
+  seatNumber       Int               @map("seat_number")
+  seatType         String            @default("STANDARD") @map("seat_type")
+  auditorium       Auditorium        @relation(fields: [auditoriumId], references: [id], onDelete: Cascade)
+  performanceSeats PerformanceSeat[]
+
+  @@unique([auditoriumId, rowLabel, seatNumber])
+  @@map("seats")
+}
+
+model Production {
+  id             String         @id @default(uuid()) @db.Uuid
+  title          String
+  productionType ProductionType @map("production_type")
+  synopsis       String
+  runtimeMinutes Int            @map("runtime_minutes")
+  active         Boolean        @default(true)
+  performances   Performance[]
+
+  @@map("productions")
+}
+
+model Performance {
+  id               String            @id @default(uuid()) @db.Uuid
+  productionId     String            @map("production_id") @db.Uuid
+  auditoriumId     String            @map("auditorium_id") @db.Uuid
+  startsAt         DateTime          @map("starts_at") @db.Timestamptz(6)
+  endsAt           DateTime          @map("ends_at") @db.Timestamptz(6)
+  status           PerformanceStatus @default(SCHEDULED)
+  production       Production        @relation(fields: [productionId], references: [id], onDelete: Restrict)
+  auditorium       Auditorium        @relation(fields: [auditoriumId], references: [id], onDelete: Restrict)
+  performanceSeats PerformanceSeat[]
+  reservations     Reservation[]
+
+  @@index([productionId, startsAt])
+  @@map("performances")
+}
+
+model PerformanceSeat {
+  id               String                @id @default(uuid()) @db.Uuid
+  performanceId    String                @map("performance_id") @db.Uuid
+  seatId           String                @map("seat_id") @db.Uuid
+  status           PerformanceSeatStatus @default(AVAILABLE)
+  unitPrice        Decimal               @default(10.00) @map("unit_price") @db.Decimal(10, 2)
+  version          Int                   @default(0)
+  updatedAt        DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  performance      Performance           @relation(fields: [performanceId], references: [id], onDelete: Cascade)
+  seat             Seat                  @relation(fields: [seatId], references: [id], onDelete: Restrict)
+  reservationSeats ReservationSeat[]
+
+  @@unique([performanceId, seatId])
+  @@index([performanceId, status])
+  @@map("performance_seats")
+}
+
+model Reservation {
+  id             String            @id @default(uuid()) @db.Uuid
+  customerId     String            @map("customer_id") @db.Uuid
+  performanceId  String            @map("performance_id") @db.Uuid
+  status         ReservationStatus @default(CONFIRMED)
+  idempotencyKey String?           @map("idempotency_key")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  customer       Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  performance    Performance       @relation(fields: [performanceId], references: [id], onDelete: Restrict)
+  seats          ReservationSeat[]
+
+  @@unique([customerId, idempotencyKey])
+  @@index([customerId, createdAt])
+  @@map("reservations")
+}
+
+model ReservationSeat {
+  id                String                @id @default(uuid()) @db.Uuid
+  reservationId     String                @map("reservation_id") @db.Uuid
+  performanceSeatId String                @map("performance_seat_id") @db.Uuid
+  status            ReservationSeatStatus @default(ACTIVE)
+  unitPrice         Decimal               @map("unit_price") @db.Decimal(10, 2)
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  reservation       Reservation           @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  performanceSeat   PerformanceSeat       @relation(fields: [performanceSeatId], references: [id], onDelete: Restrict)
+
+  @@unique([reservationId, performanceSeatId])
+  @@map("reservation_seats")
+}
