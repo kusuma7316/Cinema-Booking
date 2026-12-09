@@ -36,7 +36,7 @@ docker compose down  # Stop the local PostgreSQL container
 
 ## How booking works
 
-1. The customer picks seats (Standard £10, Premium £15, VIP £20) for an upcoming performance and enters their name and email. Performances that have already started can't be booked or paid for.
+1. The customer picks seats for an upcoming performance. Categories run by row: A–B Standard £10, C–D Premium £15, E–F VIP £20 (row A is nearest the screen). They enter their name and email. Performances that have already started can't be booked or paid for.
 2. `POST /api/reservations` locks the chosen seats in PostgreSQL (`SELECT … FOR UPDATE`), re-reads prices from the database and creates a `PENDING_PAYMENT` reservation with a `KB-` booking reference. The seats are `HELD` for 10 minutes.
 3. The payment page (`/reservations/payment/<id>`) shows a countdown and two mock buttons. `POST /api/payments` re-checks the hold and show time, then either confirms the booking (seats `BOOKED`, payment `SUCCEEDED`) or records a failed attempt so the customer can retry while the hold lasts. No card details are collected.
 4. The confirmation page (`/reservations/confirmation/<id>`) is shown only for confirmed bookings and includes a digital ticket. Its QR code holds a random ticket code, never customer details.

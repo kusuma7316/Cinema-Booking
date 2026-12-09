@@ -16,6 +16,7 @@ cinema-booking/
 ├── prisma7.config.ts
 ├── tsconfig.json
 ├── README.md
+├── PRODUCT.md
 ├── HANDOVER.md
 ├── prisma/
 │   ├── schema.prisma

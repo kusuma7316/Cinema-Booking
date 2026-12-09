@@ -8,6 +8,7 @@ import styles from "../reservations.module.css";
 
 type State =
   | { status: "idle" | "submitting" }
+  | { status: "mismatch" }
   | { status: "error"; message: string; seatsTaken: boolean };
 
 export function CheckoutForm({ performanceId, performanceSeatIds }: { performanceId: string; performanceSeatIds: string[] }) {
@@ -15,13 +16,14 @@ export function CheckoutForm({ performanceId, performanceSeatIds }: { performanc
   const [idempotencyKey] = useState(() => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
   const router = useRouter();
   const [state, setState] = useState<State>({ status: "idle" });
+  const submitting = state.status === "submitting";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email")).trim();
     if (email.toLowerCase() !== String(form.get("confirmEmail")).trim().toLowerCase()) {
-      setState({ status: "error", message: "The email addresses do not match.", seatsTaken: false });
+      setState({ status: "mismatch" });
       return;
     }
 
@@ -36,23 +38,45 @@ export function CheckoutForm({ performanceId, performanceSeatIds }: { performanc
       if (response.ok) router.push(`/reservations/payment/${body.data.id}`);
       else setState({ status: "error", message: body.issues?.[0]?.message ?? body.error, seatsTaken: response.status === 409 });
     } catch {
-      setState({ status: "error", message: "We couldn't reach the booking service. Please try again.", seatsTaken: false });
+      setState({ status: "error", message: "We couldn't reach the booking service. Check your connection and try again.", seatsTaken: false });
     }
   }
 
   return (
     <form className={styles.form} onSubmit={submit}>
-      <h3>Your details</h3>
-      <label>Full name<input name="displayName" autoComplete="name" required maxLength={100} /></label>
-      <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
-      <label>Confirm email<input name="confirmEmail" type="email" autoComplete="email" required maxLength={254} /></label>
+      <div className={styles.field}>
+        <label htmlFor="displayName">Full name</label>
+        <input id="displayName" name="displayName" autoComplete="name" required maxLength={100} />
+      </div>
+      <div className={styles.field}>
+        <label htmlFor="email">Email</label>
+        <input id="email" name="email" type="email" autoComplete="email" required maxLength={254} aria-describedby="email-hint" />
+        <span id="email-hint" className={styles.hint}>Your ticket and booking reference are linked to this address.</span>
+      </div>
+      <div className={styles.field}>
+        <label htmlFor="confirmEmail">Confirm email</label>
+        <input
+          id="confirmEmail"
+          name="confirmEmail"
+          type="email"
+          autoComplete="email"
+          required
+          maxLength={254}
+          aria-invalid={state.status === "mismatch"}
+          aria-describedby={state.status === "mismatch" ? "confirm-error" : undefined}
+          onChange={() => state.status === "mismatch" && setState({ status: "idle" })}
+        />
+        {state.status === "mismatch" && <span id="confirm-error" className={styles.fieldError} role="alert">The email addresses don&apos;t match.</span>}
+      </div>
       {state.status === "error" && (
-        <p className={styles.error} role="alert">
+        <p className="alert alert-danger" role="alert">
           {state.message} {state.seatsTaken && <Link href={`/performances/${performanceId}`}>Choose different seats</Link>}
         </p>
       )}
-      <button type="submit" disabled={state.status === "submitting"}>{state.status === "submitting" ? "Reserving…" : "Confirm reservation"}</button>
-      <small>We&apos;ll hold your seats for 10 minutes while you pay on the next screen.</small>
+      <button type="submit" className="btn btn-primary btn-block" disabled={submitting} aria-busy={submitting}>
+        {submitting ? "Holding your seats…" : "Continue to payment"}
+      </button>
+      <p className={styles.fine}>Your seats are held for 10 minutes once you continue.</p>
     </form>
   );
 }

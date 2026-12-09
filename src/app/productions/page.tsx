@@ -1,52 +1,86 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 
 import { db } from "@/lib/db";
+import { formatDate, formatTime } from "@/lib/format";
 import styles from "./page.module.css";
 
 export const instant = false;
+export const metadata: Metadata = { title: "What's on" };
+
+const SHOWTIMES_PER_ROW = 4;
 
 export default async function ProductionsPage() {
   await connection(); // render per request: "upcoming" depends on the current time
-  const productions = await db.production.findMany({
-    where: { active: true },
-    include: {
-      performances: {
-        where: { status: "SCHEDULED", startsAt: { gt: new Date() } },
-        orderBy: { startsAt: "asc" },
-        take: 1,
+  const now = new Date();
+  const [venue, productions] = await Promise.all([
+    db.venue.findFirst({ select: { name: true, addressLabel: true } }),
+    db.production.findMany({
+      where: { active: true },
+      include: {
+        performances: {
+          where: { status: "SCHEDULED", startsAt: { gt: now } },
+          orderBy: { startsAt: "asc" },
+          take: SHOWTIMES_PER_ROW + 1,
+        },
       },
-    },
-    orderBy: { title: "asc" },
-  });
+      orderBy: { title: "asc" },
+    }),
+  ]);
 
   return (
-    <main className={styles.page}>
-      <header className={styles.header}>
-        <Link href="/" className={styles.brand}>Cinema Booking</Link>
-        <Link href="/" className={styles.back}>Home</Link>
-      </header>
-      <section className={styles.intro} aria-labelledby="catalogue-title">
-        <p>Now showing</p>
-        <h1 id="catalogue-title">Find your next performance.</h1>
-        <span>{productions.length} fictional productions available</span>
-      </section>
-      <section className={styles.grid} aria-label="Available productions">
-        {productions.map((production) => {
-          const nextPerformance = production.performances[0];
-          return (
-            <Link key={production.id} href={`/productions/${production.id}`} className={styles.card}>
-              <p className={styles.type}>{production.productionType === "FILM" ? "Film" : "Theatre"}</p>
-              <h2>{production.title}</h2>
-              <p className={styles.synopsis}>{production.synopsis}</p>
-              <div className={styles.meta}>
-                <span>{production.runtimeMinutes} min</span>
-                {nextPerformance ? <time dateTime={nextPerformance.startsAt.toISOString()}>{nextPerformance.startsAt.toLocaleDateString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short" })}</time> : <span>Dates soon</span>}
-              </div>
-            </Link>
-          );
-        })}
-      </section>
+    <main className="page theme-dark">
+      <div className="container">
+        <header className={styles.heading}>
+          <h1>What&apos;s on</h1>
+          {venue && <p className="muted">{venue.name} · {venue.addressLabel}</p>}
+        </header>
+
+        {productions.length === 0 ? (
+          <p className={styles.empty}>No productions are on sale right now. New dates are added regularly, so please check back soon.</p>
+        ) : (
+          <ul className={styles.list}>
+            {productions.map((production) => {
+              const showtimes = production.performances.slice(0, SHOWTIMES_PER_ROW);
+              const hasMore = production.performances.length > SHOWTIMES_PER_ROW;
+              return (
+                <li key={production.id} className={styles.item}>
+                  <div className={styles.info}>
+                    <div className={styles.meta}>
+                      <span className="badge">{production.productionType === "FILM" ? "Film" : "Theatre"}</span>
+                      <span className="muted">{production.runtimeMinutes} min</span>
+                    </div>
+                    <h2><Link href={`/productions/${production.id}`} className={styles.title}>{production.title}</Link></h2>
+                    <p className={styles.synopsis}>{production.synopsis}</p>
+                  </div>
+                  <div className={styles.times}>
+                    {showtimes.length ? (
+                      <>
+                        <ul aria-label={`Upcoming performances of ${production.title}`}>
+                          {showtimes.map((performance) => (
+                            <li key={performance.id}>
+                              <Link href={`/performances/${performance.id}`} className={styles.time}>
+                                <span>{formatDate(performance.startsAt, "short")}</span>
+                                <strong className="num">{formatTime(performance.startsAt)}</strong>
+                              </Link>
+                            </li>
+                          ))}
+                        </ul>
+                        <Link href={`/productions/${production.id}`} className="link">
+                          {hasMore ? "All dates and details" : "Details"}
+                        </Link>
+                      </>
+                    ) : (
+                      <p className="muted">No upcoming dates</p>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </main>
   );
 }

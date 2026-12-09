@@ -230,14 +230,14 @@ const tests = {
     for (const path of [`/reservations/payment/${randomUUID()}`, `/reservations/confirmation/${randomUUID()}`, "/reservations/payment/not-a-uuid"]) {
       // Pages stream, so Next.js may send 200 + noindex before notFound() runs; what matters is the not-found content.
       const { status, html } = await page(path);
-      assert.ok(status === 404 || (html.includes("This page could not be found") && html.includes("noindex")), path);
+      assert.ok(status === 404 || (html.includes("find that page") && html.includes("noindex")), path);
     }
   },
   async "unpaid booking never shows a confirmation"() {
     const reservation = await hold(await freeSeats(1));
     const { html } = await page(`/reservations/confirmation/${reservation.id}`);
     assert.ok(html.includes(`NEXT_REDIRECT;replace;/reservations/payment/${reservation.id}`), "should redirect to payment");
-    assert.ok(!html.includes("Payment successful") && !html.includes(reservation.bookingReference));
+    assert.ok(!html.includes("Booking confirmed") && !html.includes(reservation.bookingReference));
   },
   async "two customers can never both pay for the same seat"() {
     const [seat] = await freeSeats(1);

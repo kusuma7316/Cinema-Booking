@@ -6,6 +6,7 @@ const auditoriumId = "00000000-0000-4000-8000-000000000002";
 
 // Shows are 1, 3, 5 and 7 days from today at 19:30 UTC, so the seed data never goes stale.
 const today = new Date();
+const seatTypeByRow = { A: "STANDARD", B: "STANDARD", C: "PREMIUM", D: "PREMIUM", E: "VIP", F: "VIP" };
 const priceByCategory = { STANDARD: "10.00", PREMIUM: "15.00", VIP: "20.00" };
 
 const productions = [
@@ -42,7 +43,8 @@ async function seed() {
     for (const rowLabel of ["A", "B", "C", "D", "E", "F"]) {
       for (let seatNumber = 1; seatNumber <= 8; seatNumber += 1) {
         const id = `00000000-0000-4000-8000-${String(seats.length + 301).padStart(12, "0")}`;
-        const seatType = seatNumber === 7 || seatNumber === 8 ? "VIP" : seatNumber === 4 || seatNumber === 5 ? "PREMIUM" : "STANDARD";
+        // Categories run by row: A–B (nearest the screen) Standard, C–D Premium, E–F VIP.
+        const seatType = seatTypeByRow[rowLabel];
         seats.push([id, auditoriumId, rowLabel, seatNumber, seatType]);
         await client.query(
           "INSERT INTO seats (id, auditorium_id, row_label, seat_number, seat_type) VALUES ($1, $2, $3, $4, $5)",
