@@ -22,6 +22,7 @@ cinema-booking/
 │   ├── seed.mjs
 │   └── migrations/
 ├── public/
+├── scripts/
 └── src/
 ```
 

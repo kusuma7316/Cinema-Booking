@@ -20,13 +20,22 @@ enum PerformanceStatus {
 
 enum PerformanceSeatStatus {
   AVAILABLE
+  HELD
   BOOKED
   BLOCKED
 }
 
 enum ReservationStatus {
+  PENDING_PAYMENT
   CONFIRMED
   CANCELLED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
 }
 
 enum ReservationSeatStatus {
@@ -127,19 +136,23 @@ model PerformanceSeat {
 }
 
 model Reservation {
-  id             String            @id @default(uuid()) @db.Uuid
-  customerId     String            @map("customer_id") @db.Uuid
-  performanceId  String            @map("performance_id") @db.Uuid
-  status         ReservationStatus @default(CONFIRMED)
-  idempotencyKey String?           @map("idempotency_key")
-  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
-  customer       Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  performance    Performance       @relation(fields: [performanceId], references: [id], onDelete: Restrict)
-  seats          ReservationSeat[]
+  id               String            @id @default(uuid()) @db.Uuid
+  customerId       String            @map("customer_id") @db.Uuid
+  performanceId    String            @map("performance_id") @db.Uuid
+  status           ReservationStatus @default(PENDING_PAYMENT)
+  bookingReference String            @unique @map("booking_reference")
+  idempotencyKey   String?           @map("idempotency_key")
+  expiresAt        DateTime?         @map("expires_at") @db.Timestamptz(6)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  customer         Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  performance      Performance       @relation(fields: [performanceId], references: [id], onDelete: Restrict)
+  seats            ReservationSeat[]
+  payments         Payment[]
 
   @@unique([customerId, idempotencyKey])
   @@index([customerId, createdAt])
+  @@index([performanceId, status, expiresAt])
   @@map("reservations")
 }
 
@@ -155,4 +168,18 @@ model ReservationSeat {
 
   @@unique([reservationId, performanceSeatId])
   @@map("reservation_seats")
+}
+
+model Payment {
+  id            String        @id @default(uuid()) @db.Uuid
+  reservationId String        @map("reservation_id") @db.Uuid
+  amount        Decimal       @db.Decimal(10, 2)
+  status        PaymentStatus @default(PENDING)
+  reference     String        @unique
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  reservation   Reservation   @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+
+  @@index([reservationId])
+  @@map("payments")
 }

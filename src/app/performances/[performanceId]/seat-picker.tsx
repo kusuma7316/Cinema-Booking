@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import styles from "./page.module.css";
 
-type Seat = { id: string; label: string; rowLabel: string; seatNumber: number; seatType: string; unitPrice: string; status: "AVAILABLE" | "BOOKED" | "BLOCKED" };
+type Seat = { id: string; label: string; rowLabel: string; seatNumber: number; seatType: string; unitPrice: string; status: string };
 
 const currency = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
 

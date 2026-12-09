@@ -1,0 +1,135 @@
+// Reservation API checks. Needs the app running and seeded data:
+//   npm run dev            (in one terminal)
+//   npm run test:reservations [-- http://127.0.0.1:3000]
+// Only touches customers with @example.test emails, and removes them at the start and end.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+
+const baseUrl = process.argv[2] ?? "http://127.0.0.1:3000";
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const performanceId = "00000000-0000-4000-8000-000000000204";
+const otherPerformanceId = "00000000-0000-4000-8000-000000000201";
+
+const post = async (body) => {
+  const response = await fetch(`${baseUrl}/api/reservations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return { status: response.status, body: await response.json() };
+};
+const booking = (performanceSeatIds, { email = `${randomUUID()}@example.test`, key = randomUUID() } = {}) => ({
+  performanceId, performanceSeatIds, customer: { displayName: "Test Customer", email }, idempotencyKey: key,
+});
+const query = async (sql, params) => (await pool.query(sql, params)).rows;
+const freeSeats = async (count, perf = performanceId) => {
+  const rows = await query("SELECT id FROM performance_seats WHERE performance_id = $1 AND status = 'AVAILABLE' ORDER BY id LIMIT $2", [perf, count]);
+  assert.equal(rows.length, count, "not enough free seats, run npm run db:seed on a dev database");
+  return rows.map((row) => row.id);
+};
+const seatStatus = async (id) => (await query("SELECT status FROM performance_seats WHERE id = $1", [id]))[0].status;
+
+async function cleanup() {
+  await query(`UPDATE performance_seats SET status = 'AVAILABLE' WHERE status = 'HELD' AND id IN (
+    SELECT rs.performance_seat_id FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id JOIN customers c ON c.id = r.customer_id WHERE c.email LIKE '%@example.test')`);
+  await query("DELETE FROM reservations WHERE customer_id IN (SELECT id FROM customers WHERE email LIKE '%@example.test')");
+  await query("DELETE FROM customers WHERE email LIKE '%@example.test'");
+}
+
+const tests = {
+  async "valid reservation is created with database prices"() {
+    const seats = await freeSeats(2);
+    const { status, body } = await post(booking(seats));
+    assert.equal(status, 201);
+    assert.match(body.data.bookingReference, /^KB-[0-9A-F]{8}$/);
+    assert.equal(body.data.status, "PENDING_PAYMENT");
+    const [{ sum }] = await query("SELECT sum(unit_price)::text AS sum FROM performance_seats WHERE id = ANY($1::uuid[])", [seats]);
+    assert.equal(body.data.total, sum);
+    const [payment] = await query("SELECT p.amount::text, p.status FROM payments p JOIN reservations r ON r.id = p.reservation_id WHERE r.booking_reference = $1", [body.data.bookingReference]);
+    assert.deepEqual(payment, { amount: sum, status: "PENDING" });
+    for (const seat of seats) assert.equal(await seatStatus(seat), "HELD");
+  },
+  async "invalid email is rejected"() {
+    const { status } = await post(booking(await freeSeats(1), { email: "not-an-email" }));
+    assert.equal(status, 400);
+  },
+  async "no seats is rejected"() {
+    assert.equal((await post(booking([]))).status, 400);
+  },
+  async "invalid seat ids are rejected"() {
+    assert.equal((await post(booking(["not-a-uuid"]))).status, 400);
+    assert.equal((await post(booking([randomUUID()]))).status, 400);
+  },
+  async "already held seat is rejected"() {
+    const [seat] = await freeSeats(1);
+    assert.equal((await post(booking([seat]))).status, 201);
+    assert.equal((await post(booking([seat]))).status, 409);
+  },
+  async "already booked seat is rejected"() {
+    const [seat] = await freeSeats(1);
+    await query("UPDATE performance_seats SET status = 'BOOKED' WHERE id = $1", [seat]);
+    try {
+      assert.equal((await post(booking([seat]))).status, 409);
+    } finally {
+      await query("UPDATE performance_seats SET status = 'AVAILABLE' WHERE id = $1", [seat]);
+    }
+  },
+  async "two customers, same seat: one succeeds"() {
+    const [seat] = await freeSeats(1);
+    const statuses = (await Promise.all([post(booking([seat])), post(booking([seat]))])).map((r) => r.status).sort();
+    assert.deepEqual(statuses, [201, 409]);
+  },
+  async "five customers, same seat: one succeeds"() {
+    const [seat] = await freeSeats(1);
+    const statuses = (await Promise.all(Array.from({ length: 5 }, () => post(booking([seat]))))).map((r) => r.status).sort();
+    assert.deepEqual(statuses, [201, 409, 409, 409, 409]);
+    const [{ count }] = await query("SELECT count(*)::int AS count FROM reservation_seats WHERE performance_seat_id = $1 AND status = 'ACTIVE'", [seat]);
+    assert.equal(count, 1);
+  },
+  async "overlapping seat sets don't deadlock"() {
+    const [a, b, c] = await freeSeats(3);
+    const statuses = (await Promise.all([post(booking([a, b])), post(booking([c, b])), post(booking([b, a]))])).map((r) => r.status).sort();
+    assert.deepEqual(statuses, [201, 409, 409]);
+  },
+  async "duplicate request creates no duplicate reservation"() {
+    const request = booking(await freeSeats(2));
+    const results = await Promise.all([post(request), post(request), post(request)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 200, 201]);
+    assert.equal(new Set(results.map((r) => r.body.data.bookingReference)).size, 1);
+    const [{ count }] = await query("SELECT count(*)::int AS count FROM reservations WHERE idempotency_key = $1", [request.idempotencyKey]);
+    assert.equal(count, 1);
+  },
+  async "failure mid-transaction rolls everything back"() {
+    // The customer row is written first; a seat from another performance then fails the booking.
+    const email = `${randomUUID()}@example.test`;
+    const [seat] = await freeSeats(1);
+    const [foreignSeat] = await freeSeats(1, otherPerformanceId);
+    assert.equal((await post(booking([seat, foreignSeat], { email }))).status, 400);
+    assert.equal((await query("SELECT 1 FROM customers WHERE email = $1", [email])).length, 0);
+    assert.equal(await seatStatus(seat), "AVAILABLE");
+  },
+  async "expired hold is released and the seat can be booked again"() {
+    const [seat] = await freeSeats(1);
+    const first = await post(booking([seat]));
+    await query("UPDATE reservations SET expires_at = now() - interval '1 minute' WHERE booking_reference = $1", [first.body.data.bookingReference]);
+    assert.equal((await post(booking([seat]))).status, 201);
+    const [old] = await query("SELECT r.status, p.status AS payment FROM reservations r JOIN payments p ON p.reservation_id = r.id WHERE r.booking_reference = $1", [first.body.data.bookingReference]);
+    assert.deepEqual(old, { status: "EXPIRED", payment: "FAILED" });
+  },
+};
+
+let failed = 0;
+try {
+  await cleanup();
+  for (const [name, run] of Object.entries(tests)) {
+    try {
+      await run();
+      console.log(`  ✓ ${name}`);
+    } catch (error) {
+      failed += 1;
+      console.log(`  ✗ ${name}\n    ${error.message.split("\n").join("\n    ")}`);
+    }
+  }
+} finally {
+  await cleanup();
+  await pool.end();
+}
+console.log(failed ? `\n${failed} failed` : "\nAll reservation checks passed");
+process.exitCode = failed ? 1 : 0;
