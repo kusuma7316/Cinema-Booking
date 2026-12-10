@@ -66,6 +66,23 @@ Prerequisites: `docker compose up -d` (PostgreSQL and Mailpit) and seeded data (
 
 Locally, `docker compose up -d` also starts **Mailpit**, which catches every email the app sends: open <http://localhost:8025> to read confirmation and reset emails. Nothing reaches real inboxes. For a real deployment set `SMTP_URL` to your mail provider (for example `smtps://user:pass@smtp.example.com:465`), `MAIL_FROM`, and `APP_URL` to the public site address used in email links.
 
+#### Sending real email (Resend)
+
+The app sends email over plain SMTP, so switching to [Resend](https://resend.com) is configuration only:
+
+1. Create a Resend account and an API key (it starts `re_`). Keep it out of chat, Git and browser code: it belongs only in `.env`, which Git ignores.
+2. In `.env`, replace the two email lines (see `.env.example`):
+   ```
+   SMTP_URL="smtps://resend:re_YOUR_API_KEY@smtp.resend.com:465"
+   MAIL_FROM="Cinema Booking <onboarding@resend.dev>"
+   ```
+   `onboarding@resend.dev` is Resend's test sender: it **only delivers to the address you signed up to Resend with**. To email anyone, verify a domain you own under Resend → Domains and use e.g. `Cinema Booking <bookings@your-domain.com>`.
+3. Restart `npm run dev` (environment variables are read at start-up).
+
+If Resend refuses a message, the account is still created and the error is logged as `[verification-email]` or `[password-reset-email]` in the server terminal; the customer can use "Resend confirmation". Email links are built from `APP_URL`, so with `http://localhost:3000` they only open on the laptop running the app.
+
+The automated tests (`npm test`) always use Mailpit regardless of `.env`, so they never email real addresses. Run `npm run benchmark` and `npm run test:reservations` only against a server using Mailpit: they register dozens of `@example.test` accounts.
+
 ## Security and performance
 
 The full audit (headers, sessions, authorization, database guarantees, privacy, dependencies and measured performance) is in [docs/SECURITY-PERFORMANCE-AUDIT.md](docs/SECURITY-PERFORMANCE-AUDIT.md). Highlights:

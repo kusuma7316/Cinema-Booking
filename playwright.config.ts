@@ -6,6 +6,10 @@ try {
 } catch {
   // CI provides the variables directly.
 }
+// Tests always send email to Mailpit, even when .env points SMTP_URL at Resend: they create dozens of fake
+// @example.test accounts (real sends would bounce and hurt the sender's reputation) and read links from Mailpit.
+// The test server inherits this, and Next.js never overrides a variable that is already set.
+process.env.SMTP_URL = process.env.E2E_SMTP_URL ?? "smtp://localhost:1025";
 
 const port = 3123;
 const baseURL = process.env.E2E_BASE_URL ?? `http://127.0.0.1:${port}`;

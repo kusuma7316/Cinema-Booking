@@ -1,6 +1,7 @@
 // Performance benchmark. Needs the app running (production build), seeded data and Docker:
 //   npm run build && npx next start -p 3123      (in one terminal)
 //   npm run benchmark -- http://127.0.0.1:3123
+// The server must use Mailpit, not Resend (SMTP_URL=smtp://localhost:1025): every customer created gets a confirmation email.
 // Creates @example.test customers and removes them (and their bookings) at the end. Prints Markdown tables.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
