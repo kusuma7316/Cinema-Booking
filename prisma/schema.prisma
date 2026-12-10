@@ -41,6 +41,7 @@ enum PaymentStatus {
   PENDING
   SUCCEEDED
   FAILED
+  REFUNDED
 }
 
 enum ReservationSeatStatus {
@@ -153,6 +154,7 @@ model Reservation {
   idempotencyKey   String?           @map("idempotency_key")
   expiresAt        DateTime?         @map("expires_at") @db.Timestamptz(6)
   ticketCode       String?           @unique @map("ticket_code")
+  cancelledAt      DateTime?         @map("cancelled_at") @db.Timestamptz(6)
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
   customer         Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict)
@@ -181,15 +183,17 @@ model ReservationSeat {
 }
 
 model Payment {
-  id             String        @id @default(uuid()) @db.Uuid
-  reservationId  String        @map("reservation_id") @db.Uuid
-  amount         Decimal       @db.Decimal(10, 2)
-  status         PaymentStatus @default(PENDING)
-  reference      String        @unique
-  idempotencyKey String?       @map("idempotency_key")
-  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  reservation    Reservation   @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  id              String        @id @default(uuid()) @db.Uuid
+  reservationId   String        @map("reservation_id") @db.Uuid
+  amount          Decimal       @db.Decimal(10, 2)
+  status          PaymentStatus @default(PENDING)
+  reference       String        @unique
+  idempotencyKey  String?       @map("idempotency_key")
+  refundReference String?       @unique @map("refund_reference")
+  refundedAt      DateTime?     @map("refunded_at") @db.Timestamptz(6)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  reservation     Reservation   @relation(fields: [reservationId], references: [id], onDelete: Cascade)
 
   @@unique([reservationId, idempotencyKey])
   @@map("payments")
@@ -220,4 +224,16 @@ model AuthToken {
 
   @@index([customerId, purpose, createdAt])
   @@map("auth_tokens")
+}
+
+// Failed sign-ins only, for lockouts. Rows older than the window are irrelevant and can be pruned.
+model LoginAttempt {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String
+  ip        String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
+  @@map("login_attempts")
 }

@@ -161,13 +161,21 @@ ol, ul { list-style: none; }
 .site-brand svg { color: var(--accent); }
 .site-nav { display: flex; gap: 4px; font-size: var(--text-sm); }
 .site-nav { align-items: center; }
+.site-nav a, .site-signout { white-space: nowrap; }
 .site-nav a, .site-signout { padding: 8px 12px; border: 0; border-radius: var(--radius-sm); color: oklch(0.8 0.015 230); background: transparent; font-size: var(--text-sm); cursor: pointer; transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out); }
 .site-nav a:hover, .site-signout:hover { color: oklch(0.965 0.004 230); background: var(--night-2); }
 
 @media (max-width: 640px) {
   :root { --gutter: 16px; }
+  .site-header .container { gap: 8px; }
+  .site-nav { gap: 0; }
+  .site-nav a, .site-signout { padding: 8px; }
   h1 { font-size: var(--text-2xl); }
   .page { padding-block: 28px 80px; }
+}
+
+@media (max-width: 420px) {
+  .site-brand-name { display: none; } /* icon only; the link keeps its accessible name */
 }
 
 @media (prefers-reduced-motion: reduce) {

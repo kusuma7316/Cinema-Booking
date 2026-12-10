@@ -41,8 +41,10 @@ docker compose down  # Stop the local PostgreSQL container
 3. **Continue to payment** on the seat map immediately locks the chosen seats in PostgreSQL (`SELECT … FOR UPDATE`) and creates a `PENDING_PAYMENT` reservation held for 10 minutes. Two customers can never hold the same seat: the second gets "just taken".
 4. The seat map refreshes availability every 5 seconds (and when you return to the tab), so seats other customers take disappear and are removed from your selection with a message.
 5. The payment page shows a countdown, mock Pay / Decline buttons and **Cancel and release these seats**. Paying confirms the booking (seats `BOOKED`); the confirmation page has a printable ticket whose QR holds a random ticket code, never customer details.
-6. Bookings, payment and tickets belong to the account that made them: anyone else gets "not found". **My bookings** (`/account`) lists your tickets and unpaid holds.
-7. Unpaid holds expire automatically and their seats go back on sale.
+6. Bookings, payment and tickets belong to the account that made them: anyone else gets "not found". **My bookings** (`/account`) is the full history, filterable by Upcoming, Awaiting payment, Past, Cancelled and Expired, and searchable by booking reference. Each booking has a details page with every payment attempt and any refund.
+7. Confirmed bookings have a **Download PDF ticket** button (owner only; the QR holds a random ticket code, never personal data).
+8. Paid bookings can be cancelled online up to **2 hours before the performance**. Cancellation is one database transaction: the reservation becomes `CANCELLED`, the payment `REFUNDED` with an `RF-` reference (simulated refund), the seats go back on sale and the ticket stops working. Repeating the request never refunds twice.
+9. Unpaid holds expire automatically and their seats go back on sale.
 
 `npm run test:reservations` checks all of this against the running app, including concurrent bookings by several accounts.
 
@@ -50,7 +52,9 @@ docker compose down  # Stop the local PostgreSQL container
 
 Locally, `docker compose up -d` also starts **Mailpit**, which catches every email the app sends: open <http://localhost:8025> to read confirmation and reset emails. Nothing reaches real inboxes. For a real deployment set `SMTP_URL` to your mail provider (for example `smtps://user:pass@smtp.example.com:465`), `MAIL_FROM`, and `APP_URL` to the public site address used in email links.
 
-Known limits (prototype): no rate limiting of sign-in attempts yet.
+### Sign-in protection
+
+Five failed sign-ins for one email (or 50 from one network address) within 15 minutes lock sign-in for 15 minutes. The lock is checked before the password, so even the right password is refused during it, and the reply is identical whether or not the account exists. A successful sign-in or a password reset clears the count. Behind a reverse proxy, make sure it sets `X-Forwarded-For`, which is used for the per-address limit.
 
 The database is local to Docker and contains fictional data only. The supplied seed script resets the project tables before inserting the baseline catalogue and seat inventory.
 

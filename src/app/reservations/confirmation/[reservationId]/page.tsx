@@ -73,8 +73,9 @@ export default async function ConfirmationPage({ params }: { params: Promise<{ r
             </article>
 
             <div className={`${styles.buttons} no-print`}>
+              <a href={`/api/reservations/${reservation.id}/ticket`} className="btn btn-primary" download>Download PDF ticket</a>
               <PrintButton />
-              <Link href="/productions" className="btn btn-secondary">Book another show</Link>
+              <Link href={`/account/bookings/${reservation.id}`} className="btn btn-secondary">Manage booking</Link>
             </div>
           </div>
           <OrderSummary {...summaryFromReservation(reservation)} />

@@ -209,40 +209,100 @@ export type ReservationDetails = NonNullable<Awaited<ReturnType<typeof getReserv
 export const holdRemainingMs = (reservation: { status: string; expiresAt: Date | null }) =>
   reservation.status === "PENDING_PAYMENT" && reservation.expiresAt ? Math.max(0, reservation.expiresAt.getTime() - Date.now()) : 0;
 
-// Customer-initiated cancel of an unpaid hold: seats go straight back on sale. Paid bookings can't be cancelled here.
-export async function cancelReservation(reservationId: string, customerId: string) {
+export const CANCELLATION_CUTOFF_HOURS = 2;
+
+type CancelResult = { status: string; refundReference: string | null; refundAmount: string | null };
+
+/**
+ * Customer cancellation, all in one transaction (nothing is half-applied if any step fails):
+ * - unpaid hold: seats go straight back on sale;
+ * - paid booking, at least CANCELLATION_CUTOFF_HOURS before the show: the payment is refunded (simulated) with an
+ *   RF- reference, seats go back on sale and the ticket's QR code stops being valid.
+ * Repeating the request returns the original outcome; it never refunds twice.
+ */
+export async function cancelReservation(reservationId: string, customerId: string): Promise<CancelResult> {
   if (!z.uuid().safeParse(reservationId).success) throw new BookingError("Reservation not found.", 404);
   return db.$transaction(async (tx) => {
-    const [reservation] = await tx.$queryRaw<{ status: string }[]>`
-      SELECT status::text FROM reservations WHERE id = ${reservationId}::uuid AND customer_id = ${customerId}::uuid FOR UPDATE`;
+    const [reservation] = await tx.$queryRaw<{ status: string; too_late: boolean }[]>`
+      SELECT r.status::text, p.starts_at - make_interval(hours => ${CANCELLATION_CUTOFF_HOURS}) <= now() AS too_late
+      FROM reservations r JOIN performances p ON p.id = r.performance_id
+      WHERE r.id = ${reservationId}::uuid AND r.customer_id = ${customerId}::uuid
+      FOR UPDATE OF r`;
     if (!reservation) throw new BookingError("Reservation not found.", 404);
-    if (reservation.status === "CONFIRMED") throw new BookingError("Paid bookings can't be cancelled online.", 409);
-    if (reservation.status !== "PENDING_PAYMENT") return { status: reservation.status };
 
+    const refund = () => tx.payment.findFirst({ where: { reservationId, status: "REFUNDED" }, select: { refundReference: true, amount: true } });
+    if (reservation.status === "CANCELLED") {
+      const refunded = await refund();
+      return { status: "CANCELLED", refundReference: refunded?.refundReference ?? null, refundAmount: refunded?.amount.toFixed(2) ?? null };
+    }
+    if (reservation.status !== "PENDING_PAYMENT" && reservation.status !== "CONFIRMED") {
+      return { status: reservation.status, refundReference: null, refundAmount: null };
+    }
+    const paid = reservation.status === "CONFIRMED";
+    if (paid && reservation.too_late) {
+      throw new BookingError(`Bookings can be cancelled online up to ${CANCELLATION_CUTOFF_HOURS} hours before the performance starts.`, 409);
+    }
+
+    // Lock the seats in id order (same order as booking) so cancellations and new bookings can't deadlock.
+    await tx.$queryRaw`
+      SELECT ps.id FROM performance_seats ps JOIN reservation_seats rs ON rs.performance_seat_id = ps.id
+      WHERE rs.reservation_id = ${reservationId}::uuid AND rs.status = 'ACTIVE'
+      ORDER BY ps.id FOR UPDATE OF ps`;
     await tx.$executeRaw`
       WITH released AS (
         UPDATE reservation_seats SET status = 'RELEASED'
         WHERE reservation_id = ${reservationId}::uuid AND status = 'ACTIVE'
         RETURNING performance_seat_id
-      ), failed_payments AS (
-        UPDATE payments SET status = 'FAILED', updated_at = now()
-        WHERE reservation_id = ${reservationId}::uuid AND status = 'PENDING'
       )
       UPDATE performance_seats SET status = 'AVAILABLE', version = version + 1, updated_at = now()
-      WHERE id IN (SELECT performance_seat_id FROM released) AND status = 'HELD'`;
-    await tx.reservation.update({ where: { id: reservationId }, data: { status: "CANCELLED" } });
-    return { status: "CANCELLED" };
+      WHERE id IN (SELECT performance_seat_id FROM released) AND status IN ('HELD', 'BOOKED')`;
+
+    let refundReference: string | null = null;
+    let refundAmount: string | null = null;
+    if (paid) {
+      const payment = await tx.payment.findFirstOrThrow({ where: { reservationId, status: "SUCCEEDED" } });
+      refundReference = newReference("RF");
+      refundAmount = payment.amount.toFixed(2);
+      // Simulated refund: a real gateway call would go here, and its failure would abort this transaction.
+      await tx.payment.update({ where: { id: payment.id }, data: { status: "REFUNDED", refundReference, refundedAt: new Date() } });
+    } else {
+      await tx.payment.updateMany({ where: { reservationId, status: "PENDING" }, data: { status: "FAILED" } });
+    }
+    await tx.reservation.update({ where: { id: reservationId }, data: { status: "CANCELLED", cancelledAt: new Date(), ticketCode: null } });
+    return { status: "CANCELLED", refundReference, refundAmount };
   });
 }
 
+export type BookingCategory = "upcoming" | "pending" | "past" | "cancelled" | "expired";
+export const BOOKING_CATEGORIES: { key: BookingCategory; label: string }[] = [
+  { key: "upcoming", label: "Upcoming" },
+  { key: "pending", label: "Awaiting payment" },
+  { key: "past", label: "Past" },
+  { key: "cancelled", label: "Cancelled" },
+  { key: "expired", label: "Expired" },
+];
+
+export function bookingCategory(reservation: { status: string; expiresAt: Date | null; performance: { startsAt: Date } }): BookingCategory {
+  if (reservation.status === "CANCELLED") return "cancelled";
+  if (reservation.status === "CONFIRMED") return reservation.performance.startsAt > new Date() ? "upcoming" : "past";
+  if (reservation.status === "PENDING_PAYMENT" && holdRemainingMs(reservation) > 0) return "pending";
+  return "expired";
+}
+
+/** Server-side cutoff check for showing the cancel button; the transaction re-checks with the database clock. */
+export const canCancelOnline = (reservation: { status: string; performance: { startsAt: Date } }) =>
+  reservation.status === "PENDING_PAYMENT" ||
+  (reservation.status === "CONFIRMED" && reservation.performance.startsAt.getTime() - Date.now() > CANCELLATION_CUTOFF_HOURS * 3_600_000);
+
 export async function listCustomerReservations(customerId: string) {
   return db.reservation.findMany({
-    where: { customerId, status: { in: ["CONFIRMED", "PENDING_PAYMENT"] } },
+    where: { customerId },
     include: {
       performance: { include: { production: true, auditorium: { include: { venue: true } } } },
       seats: { include: { performanceSeat: { include: { seat: true } } } },
+      payments: { orderBy: { createdAt: "asc" } },
     },
-    orderBy: { performance: { startsAt: "asc" } },
+    orderBy: { createdAt: "desc" },
   });
 }
 

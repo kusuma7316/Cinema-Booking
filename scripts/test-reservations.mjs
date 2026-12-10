@@ -70,16 +70,23 @@ const freeSeats = async (count, perf = performanceId) => {
   assert.equal(rows.length, count, "not enough free seats, run npm run db:seed on a dev database");
   return rows.map((row) => row.id);
 };
-// Moves the test performance one minute into the past, then puts it back.
-const withPerformanceStarted = async (run) => {
+// Moves the test performance to now + offset (e.g. "-1 minute", "1 hour"), runs, then puts it back.
+const withPerformanceAt = async (offset, run) => {
   const [{ starts_at: original }] = await query("SELECT starts_at FROM performances WHERE id = $1", [performanceId]);
-  await query("UPDATE performances SET starts_at = now() - interval '1 minute' WHERE id = $1", [performanceId]);
+  await query("UPDATE performances SET starts_at = now() + $2::interval WHERE id = $1", [performanceId, offset]);
   try {
     await run();
   } finally {
     await query("UPDATE performances SET starts_at = $2 WHERE id = $1", [performanceId, original]);
   }
 };
+const withPerformanceStarted = (run) => withPerformanceAt("-1 minute", run);
+const confirmedBooking = async (seats) => {
+  const reservation = await hold(seats ?? (await freeSeats(1)));
+  assert.equal((await pay(reservation)).status, 200);
+  return reservation;
+};
+const cancel = (reservation, cookie = reservation.cookie) => api(`/api/reservations/${reservation.id}/cancel`, {}, cookie);
 const seatStatus = async (id) => (await query("SELECT status FROM performance_seats WHERE id = $1", [id]))[0].status;
 
 async function cleanup() {
@@ -87,6 +94,7 @@ async function cleanup() {
     SELECT rs.performance_seat_id FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id JOIN customers c ON c.id = r.customer_id WHERE c.email LIKE '%@example.test')`);
   await query("DELETE FROM reservations WHERE customer_id IN (SELECT id FROM customers WHERE email LIKE '%@example.test')");
   await query("DELETE FROM customers WHERE email LIKE '%@example.test'");
+  await query("DELETE FROM login_attempts WHERE email LIKE '%@example.test'");
   await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent("to:example.test")}`, { method: "DELETE" }).catch(() => {});
 }
 
@@ -441,6 +449,117 @@ const tests = {
     const { cookie } = await register(email);
     const { html } = await page("/account", cookie);
     assert.ok(html.includes("NEXT_REDIRECT") && html.includes("/verify-email"), "unconfirmed claimers are sent to confirm first");
+  },
+
+  // ---- Booking history, cancellation and refunds ----
+  async "cancelling a paid booking refunds it and frees the seats"() {
+    const seats = await freeSeats(2);
+    const booking = await confirmedBooking(seats);
+    const result = await cancel(booking);
+    assert.equal(result.status, 200);
+    assert.match(result.body.data.refundReference, /^RF-[0-9A-F]{8}$/);
+    assert.equal(result.body.data.refundAmount, booking.total);
+    const [row] = await query("SELECT r.status, r.cancelled_at IS NOT NULL AS stamped, r.ticket_code, p.status AS payment, p.refund_reference FROM reservations r JOIN payments p ON p.reservation_id = r.id AND p.status IN ('SUCCEEDED', 'REFUNDED') WHERE r.id = $1", [booking.id]);
+    assert.deepEqual(row, { status: "CANCELLED", stamped: true, ticket_code: null, payment: "REFUNDED", refund_reference: result.body.data.refundReference });
+    for (const seat of seats) assert.equal(await seatStatus(seat), "AVAILABLE");
+    await hold(seats); // back on sale for someone else
+  },
+  async "repeated and simultaneous cancellations refund only once"() {
+    const booking = await confirmedBooking();
+    const results = await Promise.all([cancel(booking), cancel(booking), cancel(booking)]);
+    assert.deepEqual(results.map((r) => r.status), [200, 200, 200]);
+    assert.equal(new Set(results.map((r) => r.body.data.refundReference)).size, 1, "everyone sees the same single refund");
+    assert.equal((await cancel(booking)).body.data.refundReference, results[0].body.data.refundReference);
+    const [{ n }] = await query("SELECT count(*)::int AS n FROM payments WHERE reservation_id = $1 AND status = 'REFUNDED'", [booking.id]);
+    assert.equal(n, 1);
+  },
+  async "online cancellation closes 2 hours before the show"() {
+    const [seat] = await freeSeats(1);
+    const booking = await confirmedBooking([seat]);
+    await withPerformanceAt("1 hour 59 minutes", async () => {
+      const result = await cancel(booking);
+      assert.equal(result.status, 409);
+      assert.match(result.body.error, /2 hours/);
+    });
+    assert.equal((await query("SELECT status FROM reservations WHERE id = $1", [booking.id]))[0].status, "CONFIRMED", "nothing changed");
+    assert.equal(await seatStatus(seat), "BOOKED");
+    await withPerformanceAt("2 hours 5 minutes", async () => assert.equal((await cancel(booking)).status, 200));
+  },
+  async "PDF tickets: owner only, confirmed only"() {
+    const booking = await confirmedBooking();
+    const owner = await fetch(`${baseUrl}/api/reservations/${booking.id}/ticket`, { headers: { Cookie: booking.cookie } });
+    assert.equal(owner.status, 200);
+    assert.equal(owner.headers.get("content-type"), "application/pdf");
+    assert.match(owner.headers.get("content-disposition"), new RegExp(`ticket-${booking.bookingReference}\\.pdf`));
+    assert.equal(Buffer.from(await owner.arrayBuffer()).subarray(0, 5).toString(), "%PDF-");
+    const { cookie: stranger } = await signUp();
+    assert.equal((await fetch(`${baseUrl}/api/reservations/${booking.id}/ticket`, { headers: { Cookie: stranger } })).status, 404);
+    assert.equal((await fetch(`${baseUrl}/api/reservations/${booking.id}/ticket`)).status, 401);
+    const unpaid = await hold(await freeSeats(1));
+    assert.equal((await fetch(`${baseUrl}/api/reservations/${unpaid.id}/ticket`, { headers: { Cookie: unpaid.cookie } })).status, 404);
+  },
+  async "a cancelled booking's ticket stops working"() {
+    const booking = await confirmedBooking();
+    await cancel(booking);
+    assert.equal((await fetch(`${baseUrl}/api/reservations/${booking.id}/ticket`, { headers: { Cookie: booking.cookie } })).status, 404);
+    assert.ok(notFoundPage(await page(`/reservations/confirmation/${booking.id}`, booking.cookie)));
+  },
+  async "booking history groups, filters and searches"() {
+    const { cookie } = await signUp();
+    const strangers = await confirmedBooking(); // another customer's booking, which must never show up here
+    const mine = async () => hold(await freeSeats(1), cookie);
+    const confirmed = await mine();
+    assert.equal((await pay(confirmed)).status, 200);
+    const pending = await mine();
+    const cancelled = await mine();
+    await cancel(cancelled);
+    const expired = await mine();
+    await query("UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id = $1", [expired.id]);
+    const refs = { upcoming: confirmed, pending, cancelled, expired };
+    for (const [status, booking] of Object.entries(refs)) {
+      const { html } = await page(`/account?status=${status}`, cookie);
+      for (const other of Object.values(refs)) {
+        assert.equal(html.includes(other.bookingReference), other === booking, `${other.bookingReference} under ${status}`);
+      }
+    }
+    await withPerformanceStarted(async () => assert.ok((await page("/account?status=past", cookie)).html.includes(confirmed.bookingReference)));
+    const search = await page(`/account?q=${pending.bookingReference.toLowerCase()}`, cookie);
+    assert.ok(search.html.includes(pending.bookingReference) && !search.html.includes(confirmed.bookingReference));
+    assert.ok(!(await page("/account", cookie)).html.includes(strangers.bookingReference), "only my own bookings are listed");
+    const details = await page(`/account/bookings/${cancelled.id}`, cookie);
+    assert.ok(details.html.includes("Booking cancelled"));
+    assert.ok(notFoundPage(await page(`/account/bookings/${confirmed.id}`, strangers.cookie)), "someone else's booking details are hidden");
+  },
+
+  // ---- Sign-in attempt limits ----
+  async "sign-in locks after 5 failures, even for the right password"() {
+    const { email } = await signUp();
+    for (let i = 0; i < 5; i += 1) assert.equal((await api("/api/auth/login", { email, password: `wrong-${i}` })).status, 401);
+    const locked = await api("/api/auth/login", { email, password: PASSWORD });
+    assert.equal(locked.status, 429);
+    assert.match(locked.body.error, /Too many sign-in attempts/);
+    const unknown = `${randomUUID()}@example.test`;
+    for (let i = 0; i < 5; i += 1) await api("/api/auth/login", { email: unknown, password: `wrong-${i}` });
+    const lockedUnknown = await api("/api/auth/login", { email: unknown, password: PASSWORD });
+    assert.deepEqual([lockedUnknown.status, lockedUnknown.body], [429, locked.body], "unknown emails lock identically");
+    await query("UPDATE login_attempts SET created_at = now() - interval '16 minutes' WHERE email = $1", [email]);
+    assert.equal((await api("/api/auth/login", { email, password: PASSWORD })).status, 200, "the lock lifts after 15 minutes");
+  },
+  async "a successful sign-in resets the failure count"() {
+    const { email } = await signUp();
+    for (let i = 0; i < 4; i += 1) await api("/api/auth/login", { email, password: "wrong-password" });
+    assert.equal((await api("/api/auth/login", { email, password: PASSWORD })).status, 200);
+    for (let i = 0; i < 4; i += 1) await api("/api/auth/login", { email, password: "wrong-password" });
+    assert.equal((await api("/api/auth/login", { email, password: PASSWORD })).status, 200);
+  },
+  async "a password reset lifts a sign-in lockout"() {
+    const { email } = await signUp();
+    for (let i = 0; i < 5; i += 1) await api("/api/auth/login", { email, password: "wrong-password" });
+    assert.equal((await api("/api/auth/login", { email, password: PASSWORD })).status, 429);
+    await api("/api/auth/forgot-password", { email });
+    const { token } = linkIn(await latestEmail(email), "/reset-password");
+    assert.equal((await api("/api/auth/reset-password", { token, password: "a-brand-new-password" })).status, 200);
+    assert.equal((await api("/api/auth/login", { email, password: "a-brand-new-password" })).status, 200);
   },
 };
 

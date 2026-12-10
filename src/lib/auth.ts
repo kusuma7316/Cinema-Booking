@@ -76,6 +76,27 @@ export async function getCurrentCustomer() {
   return session && session.expiresAt > new Date() ? session.customer : null;
 }
 
+// ---- Sign-in attempt limits ----
+// 5 failures for one email, or 50 from one address, within 15 minutes locks sign-in for that email/address.
+// The lock is checked before the password, and the reply is identical whether or not the account exists.
+export const LOGIN_LIMITS = { perEmail: 5, perIp: 50, windowMinutes: 15 };
+export const LOCKED_MESSAGE = `Too many sign-in attempts. For your security, please wait ${LOGIN_LIMITS.windowMinutes} minutes or reset your password.`;
+
+// ponytail: trusts x-forwarded-for; behind a real proxy, read the client IP the proxy sets instead.
+export const clientIp = (request: Request) => request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+
+export async function signInLocked(email: string, ip: string) {
+  const since = new Date(Date.now() - LOGIN_LIMITS.windowMinutes * 60_000);
+  const [byEmail, byIp] = await Promise.all([
+    db.loginAttempt.count({ where: { email, createdAt: { gt: since } } }),
+    db.loginAttempt.count({ where: { ip, createdAt: { gt: since } } }),
+  ]);
+  return byEmail >= LOGIN_LIMITS.perEmail || byIp >= LOGIN_LIMITS.perIp;
+}
+
+export const recordFailedSignIn = (email: string, ip: string) => db.loginAttempt.create({ data: { email, ip } });
+export const clearFailedSignIns = (email: string) => db.loginAttempt.deleteMany({ where: { email } });
+
 // Only same-site paths are allowed as a post-login destination (no open redirects).
 export const safeNextPath = (next: string | undefined | null) => (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/productions");
 
@@ -150,6 +171,8 @@ export async function resetPassword(token: string, password: string) {
     await tx.customer.updateMany({ where: { id: customerId, emailVerifiedAt: null }, data: { emailVerifiedAt: new Date() } });
     await tx.authToken.updateMany({ where: { customerId, purpose: "RESET_PASSWORD", usedAt: null }, data: { usedAt: new Date() } });
     await tx.session.deleteMany({ where: { customerId } });
+    const { email } = await tx.customer.findUniqueOrThrow({ where: { id: customerId }, select: { email: true } });
+    await tx.loginAttempt.deleteMany({ where: { email } }); // a successful reset lifts any lockout
     return customerId;
   });
 }
