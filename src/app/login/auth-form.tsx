@@ -24,7 +24,7 @@ export function AuthForm({ mode, next }: { mode: "login" | "register"; next: str
         body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))),
       });
       if (response.ok) {
-        router.replace(next);
+        router.replace(register ? `/verify-email?next=${encodeURIComponent(next)}` : next);
         router.refresh();
         return;
       }
@@ -38,6 +38,7 @@ export function AuthForm({ mode, next }: { mode: "login" | "register"; next: str
 
   return (
     <form className={styles.form} onSubmit={submit}>
+      <input type="hidden" name="next" value={next} />
       {register && (
         <div className={styles.field}>
           <label htmlFor="displayName">Full name</label>
@@ -49,7 +50,10 @@ export function AuthForm({ mode, next }: { mode: "login" | "register"; next: str
         <input id="email" name="email" type="email" autoComplete="email" required maxLength={254} />
       </div>
       <div className={styles.field}>
-        <label htmlFor="password">Password</label>
+        <div className={styles.labelRow}>
+          <label htmlFor="password">Password</label>
+          {!register && <Link href="/forgot-password" className="link">Forgot password?</Link>}
+        </div>
         <input id="password" name="password" type="password" autoComplete={register ? "new-password" : "current-password"} required minLength={register ? 8 : 1} maxLength={200} aria-describedby={register ? "password-hint" : undefined} />
         {register && <span id="password-hint" className={styles.hint}>At least 8 characters.</span>}
       </div>

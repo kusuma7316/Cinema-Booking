@@ -65,7 +65,7 @@ npm run db:seed
 npm run dev
 ```
 
-5. Open `http://127.0.0.1:3000`.
+5. Open `http://127.0.0.1:3000`. Emails (account confirmation, password reset) appear in Mailpit at `http://localhost:8025`.
 
 The Docker command creates a new local PostgreSQL container named `cinema-booking-postgres` and a Docker volume named `cinema-booking_postgres_data`. It does not use or modify an existing database outside this project.
 

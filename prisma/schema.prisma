@@ -32,6 +32,11 @@ enum ReservationStatus {
   EXPIRED
 }
 
+enum AuthTokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
 enum PaymentStatus {
   PENDING
   SUCCEEDED
@@ -45,13 +50,15 @@ enum ReservationSeatStatus {
 }
 
 model Customer {
-  id           String        @id @default(uuid()) @db.Uuid
-  displayName  String        @map("display_name")
-  email        String        @unique
-  passwordHash String?       @map("password_hash")
-  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  reservations Reservation[]
-  sessions     Session[]
+  id              String        @id @default(uuid()) @db.Uuid
+  displayName     String        @map("display_name")
+  email           String        @unique
+  passwordHash    String?       @map("password_hash")
+  emailVerifiedAt DateTime?     @map("email_verified_at") @db.Timestamptz(6)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  reservations    Reservation[]
+  sessions        Session[]
+  authTokens      AuthToken[]
 
   @@map("customers")
 }
@@ -198,4 +205,19 @@ model Session {
 
   @@index([customerId])
   @@map("sessions")
+}
+
+// Single-use links sent by email. Only the SHA-256 of the token is stored.
+model AuthToken {
+  id         String           @id @default(uuid()) @db.Uuid
+  customerId String           @map("customer_id") @db.Uuid
+  purpose    AuthTokenPurpose
+  tokenHash  String           @unique @map("token_hash")
+  expiresAt  DateTime         @map("expires_at") @db.Timestamptz(6)
+  usedAt     DateTime?        @map("used_at") @db.Timestamptz(6)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  customer   Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, purpose, createdAt])
+  @@map("auth_tokens")
 }

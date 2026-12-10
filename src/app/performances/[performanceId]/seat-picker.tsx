@@ -9,7 +9,7 @@ import styles from "./page.module.css";
 
 type Seat = { id: string; label: string; rowLabel: string; seatNumber: number; seatType: string; unitPrice: string; status: string };
 type Band = { seatType: string; unitPrice: string; rows: { label: string; seats: Seat[] }[] };
-type Props = { performanceId: string; seats: Seat[]; signedIn: boolean; initialSelected: string[] };
+type Props = { performanceId: string; seats: Seat[]; signedIn: boolean; verified: boolean; initialSelected: string[] };
 
 const MAX_SEATS = 10; // matches the reservation API limit
 const POLL_MS = 5000;
@@ -45,7 +45,7 @@ const CheckIcon = () => (
   <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
 );
 
-export function SeatPicker({ performanceId, seats, signedIn, initialSelected }: Props) {
+export function SeatPicker({ performanceId, seats, signedIn, verified, initialSelected }: Props) {
   const router = useRouter();
   const [statuses, setStatuses] = useState(() => Object.fromEntries(seats.map((seat) => [seat.id, seat.status])));
   const [selected, setSelected] = useState(() => initialSelected.filter((id) => statuses[id] === "AVAILABLE").slice(0, MAX_SEATS));
@@ -56,7 +56,9 @@ export function SeatPicker({ performanceId, seats, signedIn, initialSelected }: 
   const selectedSeats = seats.filter((seat) => selected.includes(seat.id));
   // Display only: the reservation API recalculates prices from the database.
   const totalPence = selectedSeats.reduce((total, seat) => total + toPence(seat.unitPrice), 0);
-  const signInHref = `/login?next=${encodeURIComponent(`/performances/${performanceId}?seats=${selected.join(",")}`)}`;
+  const returnPath = `/performances/${performanceId}?seats=${selected.join(",")}`;
+  const signInHref = `/login?next=${encodeURIComponent(returnPath)}`;
+  const verifyHref = `/verify-email?next=${encodeURIComponent(returnPath)}`;
 
   // Live availability: seats other customers hold or buy turn unavailable here within a few seconds.
   const refresh = useCallback(async () => {
@@ -109,8 +111,8 @@ export function SeatPicker({ performanceId, seats, signedIn, initialSelected }: 
         router.push(`/reservations/payment/${body.data.id}`);
         return;
       }
-      if (response.status === 401) {
-        router.push(signInHref);
+      if (response.status === 401 || response.status === 403) {
+        router.push(response.status === 401 ? signInHref : verifyHref);
         return;
       }
       setNotice(body.issues?.[0]?.message ?? body.error ?? "Something went wrong on our side. Please try again in a moment.");
@@ -124,6 +126,7 @@ export function SeatPicker({ performanceId, seats, signedIn, initialSelected }: 
   const action = (extraClass = "") => {
     if (!selectedSeats.length) return <span className={`btn btn-primary ${extraClass}`} aria-disabled="true">Continue</span>;
     if (!signedIn) return <Link href={signInHref} className={`btn btn-primary ${extraClass}`}>Sign in to continue</Link>;
+    if (!verified) return <Link href={verifyHref} className={`btn btn-primary ${extraClass}`}>Confirm your email to continue</Link>;
     return (
       <button type="button" className={`btn btn-primary ${extraClass}`} disabled={busy} aria-busy={busy} onClick={reserve}>
         {busy ? "Holding seats…" : "Continue to payment"}
@@ -205,7 +208,7 @@ export function SeatPicker({ performanceId, seats, signedIn, initialSelected }: 
         {notice && <p className={styles.notice} role="status">{notice}</p>}
         {action("btn-block")}
         <p className={styles.fine}>
-          {signedIn ? "Your seats are held for 10 minutes while you pay." : "You'll need an account to book. Your selection is kept while you sign in."}
+          {!signedIn ? "You'll need an account to book. Your selection is kept while you sign in." : !verified ? "Confirm your email address to book. Your selection is kept." : "Your seats are held for 10 minutes while you pay."}
         </p>
       </aside>
 

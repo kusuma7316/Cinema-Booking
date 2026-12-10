@@ -16,5 +16,13 @@ services:
       timeout: 5s
       retries: 10
 
+  # Local inbox: catches every email the app sends. Web UI at http://localhost:8025, SMTP on 1025.
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: cinema-booking-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
 volumes:
   postgres_data:

@@ -1,9 +1,9 @@
-// Reservation API checks. Needs the app running and seeded data:
+// Reservation API checks. Needs the app running, seeded data and Mailpit (docker compose up -d):
 //   npm run dev            (in one terminal)
 //   npm run test:reservations [-- http://127.0.0.1:3000]
 // Only touches customers with @example.test emails (and their sessions), and removes them at the start and end.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 
 const baseUrl = process.argv[2] ?? "http://127.0.0.1:3000";
@@ -16,11 +16,36 @@ const api = async (path, body, cookie) => {
   const response = await fetch(`${baseUrl}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(cookie && { Cookie: cookie }) }, body: JSON.stringify(body ?? {}) });
   return { status: response.status, body: await response.json(), cookie: response.headers.get("set-cookie")?.split(";")[0] };
 };
-// Every booking needs an account; by default each call signs up a brand-new customer.
-const signUp = async (email = `${randomUUID()}@example.test`) => {
-  const result = await api("/api/auth/register", { displayName: "Test Customer", email, password: PASSWORD });
+// Every booking needs a confirmed account; by default each call signs up a brand-new customer.
+// Most tests confirm the email directly in the database; the email tests below follow the real emailed links.
+const register = async (email = `${randomUUID()}@example.test`, displayName = "Test Customer") => {
+  const result = await api("/api/auth/register", { displayName, email, password: PASSWORD, next: `/performances/${performanceId}` });
   assert.equal(result.status, 201, JSON.stringify(result.body));
   return { cookie: result.cookie, email };
+};
+const signUp = async (email) => {
+  const account = await register(email);
+  await query("UPDATE customers SET email_verified_at = now() WHERE email = $1", [account.email]);
+  return account;
+};
+
+// Mailpit (docker compose) catches the app's email; its API lets the tests read it like an inbox.
+const MAILPIT = process.env.MAILPIT_URL ?? "http://localhost:8025";
+const inbox = async (to) => (await (await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`)).json()).messages ?? [];
+const latestEmail = async (to) => {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const [message] = await inbox(to);
+    if (message) return (await fetch(`${MAILPIT}/api/v1/message/${message.ID}`)).json();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`no email arrived for ${to}`);
+};
+// Emailed links point at APP_URL; replay their path against the server under test.
+const linkIn = (email, path) => {
+  const match = email.Text.match(new RegExp(`https?://\\S+${path}\\?token=[^\\s]+`));
+  assert.ok(match, `no ${path} link in "${email.Subject}"`);
+  const url = new URL(match[0]);
+  return { path: `${url.pathname}${url.search}`, token: url.searchParams.get("token") };
 };
 const post = async (body, cookie) => {
   cookie ??= (await signUp()).cookie;
@@ -62,6 +87,7 @@ async function cleanup() {
     SELECT rs.performance_seat_id FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id JOIN customers c ON c.id = r.customer_id WHERE c.email LIKE '%@example.test')`);
   await query("DELETE FROM reservations WHERE customer_id IN (SELECT id FROM customers WHERE email LIKE '%@example.test')");
   await query("DELETE FROM customers WHERE email LIKE '%@example.test'");
+  await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent("to:example.test")}`, { method: "DELETE" }).catch(() => {});
 }
 
 const tests = {
@@ -329,6 +355,92 @@ const tests = {
       // The page echoes its own URL in its payload, so check where the redirect actually goes.
       assert.match(html, /NEXT_REDIRECT;replace;\/productions;/, next);
     }
+  },
+
+  // ---- Email verification and password reset ----
+  async "new accounts must confirm their email before booking"() {
+    const { cookie } = await register();
+    const result = await post(booking(await freeSeats(1)), cookie);
+    assert.equal(result.status, 403);
+    assert.match(result.body.error, /confirm your email/i);
+    assert.equal((await api("/api/payments", { reservationId: randomUUID(), outcome: "SUCCESS", idempotencyKey: randomUUID() }, cookie)).status, 403);
+  },
+  async "the emailed link confirms the account, once"() {
+    const { cookie, email } = await register();
+    const message = await latestEmail(email);
+    assert.equal(message.Subject, "Confirm your email address");
+    const link = linkIn(message, "/verify-email");
+    assert.ok(link.path.includes(`next=${encodeURIComponent(`/performances/${performanceId}`)}`), "link should bring you back to where you were");
+    assert.ok((await page(link.path, cookie)).html.includes("Email confirmed"));
+    assert.equal((await query("SELECT email_verified_at IS NOT NULL AS v FROM customers WHERE email = $1", [email]))[0].v, true);
+    assert.equal((await post(booking(await freeSeats(1)), cookie)).status, 201);
+    assert.ok((await page(link.path)).html.includes("This link has expired"), "a used link must not work again");
+  },
+  async "verification resends are throttled"() {
+    const { cookie } = await register();
+    assert.equal((await api("/api/auth/resend-verification", {}, cookie)).status, 429);
+  },
+  async "email tokens are stored only as hashes"() {
+    const { email } = await register();
+    const { token } = linkIn(await latestEmail(email), "/verify-email");
+    const rows = await query("SELECT t.token_hash FROM auth_tokens t JOIN customers c ON c.id = t.customer_id WHERE c.email = $1", [email]);
+    assert.equal(rows.length, 1);
+    assert.notEqual(rows[0].token_hash, token);
+    assert.equal(rows[0].token_hash, createHash("sha256").update(token).digest("hex"));
+  },
+  async "names are escaped in email HTML"() {
+    const email = `${randomUUID()}@example.test`;
+    await register(email, "<img src=x onerror=alert(1)>");
+    const message = await latestEmail(email);
+    assert.ok(!message.HTML.includes("<img src=x"), "user-supplied name must not become HTML");
+  },
+  async "forgot password answers the same for unknown emails"() {
+    const { email } = await signUp();
+    const unknown = `${randomUUID()}@example.test`;
+    const [known, missing] = await Promise.all([api("/api/auth/forgot-password", { email }), api("/api/auth/forgot-password", { email: unknown })]);
+    assert.deepEqual([known.status, missing.status], [200, 200]);
+    assert.deepEqual(known.body, missing.body);
+    assert.equal((await latestEmail(email)).Subject, "Reset your password");
+    assert.equal((await inbox(unknown)).length, 0);
+  },
+  async "reset link changes the password once and signs out everywhere"() {
+    const { cookie: firstDevice, email } = await signUp();
+    const secondDevice = (await api("/api/auth/login", { email, password: PASSWORD })).cookie;
+    await api("/api/auth/forgot-password", { email });
+    const link = linkIn(await latestEmail(email), "/reset-password");
+    assert.ok((await page(link.path)).html.includes("Choose a new password"));
+
+    const reset = await api("/api/auth/reset-password", { token: link.token, password: "a-brand-new-password" });
+    assert.equal(reset.status, 200);
+    for (const old of [firstDevice, secondDevice]) assert.equal((await post(booking(await freeSeats(1)), old)).status, 401, "old sessions must end");
+    assert.equal((await post(booking(await freeSeats(1)), reset.cookie)).status, 201, "the resetting browser is signed in");
+    assert.equal((await api("/api/auth/login", { email, password: PASSWORD })).status, 401);
+    assert.equal((await api("/api/auth/login", { email, password: "a-brand-new-password" })).status, 200);
+
+    assert.equal((await api("/api/auth/reset-password", { token: link.token, password: "another-password-1" })).status, 400, "a link works once");
+    assert.ok((await page(link.path)).html.includes("This link has expired"));
+  },
+  async "expired reset links are refused"() {
+    const { email } = await signUp();
+    await api("/api/auth/forgot-password", { email });
+    const { token } = linkIn(await latestEmail(email), "/reset-password");
+    await query("UPDATE auth_tokens SET expires_at = now() - interval '1 second' WHERE customer_id = (SELECT id FROM customers WHERE email = $1)", [email]);
+    assert.equal((await api("/api/auth/reset-password", { token, password: "a-brand-new-password" })).status, 400);
+    assert.equal((await api("/api/auth/login", { email, password: PASSWORD })).status, 200, "password unchanged");
+  },
+  async "reset requests are throttled per account"() {
+    const { email } = await signUp();
+    await api("/api/auth/forgot-password", { email });
+    await api("/api/auth/forgot-password", { email });
+    await latestEmail(email);
+    assert.equal((await inbox(email)).filter((m) => m.Subject === "Reset your password").length, 1);
+  },
+  async "a claimed guest record shows no bookings until the email is confirmed"() {
+    const email = `${randomUUID()}@example.test`;
+    await query("INSERT INTO customers (id, display_name, email) VALUES (gen_random_uuid(), 'Old Guest', $1)", [email]);
+    const { cookie } = await register(email);
+    const { html } = await page("/account", cookie);
+    assert.ok(html.includes("NEXT_REDIRECT") && html.includes("/verify-email"), "unconfirmed claimers are sent to confirm first");
   },
 };
 

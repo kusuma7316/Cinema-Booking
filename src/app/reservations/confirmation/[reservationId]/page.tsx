@@ -17,6 +17,7 @@ export default async function ConfirmationPage({ params }: { params: Promise<{ r
   const { reservationId } = await params;
   const customer = await getCurrentCustomer();
   if (!customer) redirect(`/login?next=${encodeURIComponent(`/reservations/confirmation/${reservationId}`)}`);
+  if (!customer.emailVerifiedAt) redirect(`/verify-email?next=${encodeURIComponent(`/reservations/confirmation/${reservationId}`)}`);
   const found = await getReservationDetails(reservationId);
   // Another customer's booking is indistinguishable from a missing one.
   const reservation = found?.customerId === customer.id ? found : null;

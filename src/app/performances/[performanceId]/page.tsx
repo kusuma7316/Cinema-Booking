@@ -51,7 +51,7 @@ export default async function PerformancePage({ params, searchParams }: Props) {
             {" · "}{performance.auditorium.venue.name}, {performance.auditorium.name}
           </p>
         </header>
-        <SeatPicker performanceId={performance.id} seats={seats} signedIn={Boolean(customer)} initialSelected={initialSelected} />
+        <SeatPicker performanceId={performance.id} seats={seats} signedIn={Boolean(customer)} verified={Boolean(customer?.emailVerifiedAt)} initialSelected={initialSelected} />
       </div>
     </main>
   );

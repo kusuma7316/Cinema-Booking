@@ -4,6 +4,7 @@ import { BookingError, payReservation, paymentRequestSchema } from "@/lib/reserv
 export async function POST(request: Request) {
   const customer = await getCurrentCustomer();
   if (!customer) return Response.json({ error: "Please sign in to pay." }, { status: 401 });
+  if (!customer.emailVerifiedAt) return Response.json({ error: "Please confirm your email address before booking. Check your inbox for the link." }, { status: 403 });
 
   const body = await request.json().catch(() => null);
   const parsed = paymentRequestSchema.safeParse(body);

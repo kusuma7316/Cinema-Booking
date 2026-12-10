@@ -13,6 +13,7 @@ export const metadata: Metadata = { title: "My bookings" };
 export default async function AccountPage() {
   const customer = await getCurrentCustomer();
   if (!customer) redirect("/login?next=/account");
+  if (!customer.emailVerifiedAt) redirect("/verify-email?next=/account");
 
   const reservations = (await listCustomerReservations(customer.id)).filter(
     (reservation) => reservation.status === "CONFIRMED" || holdRemainingMs(reservation) > 0,

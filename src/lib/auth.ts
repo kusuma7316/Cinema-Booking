@@ -6,6 +6,7 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 
 import { db } from "@/lib/db";
+import { appUrl, sendPasswordResetEmail, sendVerificationEmail } from "@/lib/mail";
 
 const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -66,10 +67,85 @@ export async function getCurrentCustomer() {
   if (!token) return null;
   const session = await db.session.findUnique({
     where: { tokenHash: hashToken(token) },
-    select: { expiresAt: true, customer: { select: { id: true, displayName: true, email: true } } },
+    select: { expiresAt: true, customer: { select: { id: true, displayName: true, email: true, emailVerifiedAt: true } } },
   });
   return session && session.expiresAt > new Date() ? session.customer : null;
 }
 
 // Only same-site paths are allowed as a post-login destination (no open redirects).
 export const safeNextPath = (next: string | undefined | null) => (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/productions");
+
+// ---- Email links: verification and password reset ----
+type Purpose = "VERIFY_EMAIL" | "RESET_PASSWORD";
+const TOKEN_TTL_MS: Record<Purpose, number> = { VERIFY_EMAIL: 24 * 3_600_000, RESET_PASSWORD: 3_600_000 };
+const RESEND_COOLDOWN_MS = 60_000; // stops the forms being used to flood someone's inbox
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(20).max(200),
+  password: z.string().min(8, "Use at least 8 characters.").max(200),
+});
+
+async function issueToken(customerId: string, purpose: Purpose) {
+  const token = randomBytes(32).toString("base64url");
+  await db.authToken.create({ data: { customerId, purpose, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + TOKEN_TTL_MS[purpose]) } });
+  return token;
+}
+
+const sentRecently = async (customerId: string, purpose: Purpose) =>
+  Boolean(await db.authToken.findFirst({ where: { customerId, purpose, createdAt: { gt: new Date(Date.now() - RESEND_COOLDOWN_MS) } }, select: { id: true } }));
+
+/** Sends a verification link unless one went out in the last minute. Returns false when throttled. */
+export async function sendVerification(customer: { id: string; email: string; displayName: string }, next = "/productions") {
+  if (await sentRecently(customer.id, "VERIFY_EMAIL")) return false;
+  const token = await issueToken(customer.id, "VERIFY_EMAIL");
+  await sendVerificationEmail(customer.email, customer.displayName, appUrl(`/verify-email?token=${token}&next=${encodeURIComponent(safeNextPath(next))}`));
+  return true;
+}
+
+/** Sends a reset link if the account exists and has a password. Callers must answer the same way either way. */
+export async function sendPasswordReset(email: string) {
+  const customer = await db.customer.findUnique({ where: { email }, select: { id: true, email: true, displayName: true, passwordHash: true } });
+  if (!customer?.passwordHash || (await sentRecently(customer.id, "RESET_PASSWORD"))) return;
+  const token = await issueToken(customer.id, "RESET_PASSWORD");
+  await sendPasswordResetEmail(customer.email, customer.displayName, appUrl(`/reset-password?token=${token}`));
+}
+
+/** True when a link is still usable, without using it up (for showing the reset form). */
+export async function tokenIsValid(token: string, purpose: Purpose) {
+  const row = await db.authToken.findUnique({ where: { tokenHash: hashToken(token) }, select: { purpose: true, usedAt: true, expiresAt: true } });
+  return Boolean(row && row.purpose === purpose && !row.usedAt && row.expiresAt > new Date());
+}
+
+// Atomic single use: the UPDATE only matches an unused, unexpired token, so a link can't be used twice even concurrently.
+async function consumeToken(client: Pick<typeof db, "$queryRaw">, token: string, purpose: Purpose) {
+  const [row] = await client.$queryRaw<{ customer_id: string }[]>`
+    UPDATE auth_tokens SET used_at = now()
+    WHERE token_hash = ${hashToken(token)} AND purpose = ${purpose}::"AuthTokenPurpose" AND used_at IS NULL AND expires_at > now()
+    RETURNING customer_id::text`;
+  return row?.customer_id ?? null;
+}
+
+export async function verifyEmail(token: string) {
+  return db.$transaction(async (tx) => {
+    const customerId = await consumeToken(tx, token, "VERIFY_EMAIL");
+    if (!customerId) return false;
+    await tx.customer.updateMany({ where: { id: customerId, emailVerifiedAt: null }, data: { emailVerifiedAt: new Date() } });
+    await tx.authToken.updateMany({ where: { customerId, purpose: "VERIFY_EMAIL", usedAt: null }, data: { usedAt: new Date() } });
+    return true;
+  });
+}
+
+/** Sets a new password, signs out every existing session, and returns the customer to sign in as. */
+export async function resetPassword(token: string, password: string) {
+  const passwordHash = await hashPassword(password);
+  return db.$transaction(async (tx) => {
+    const customerId = await consumeToken(tx, token, "RESET_PASSWORD");
+    if (!customerId) return null;
+    // Opening the emailed link proves the inbox is theirs, so this also verifies the address.
+    await tx.customer.update({ where: { id: customerId }, data: { passwordHash } });
+    await tx.customer.updateMany({ where: { id: customerId, emailVerifiedAt: null }, data: { emailVerifiedAt: new Date() } });
+    await tx.authToken.updateMany({ where: { customerId, purpose: "RESET_PASSWORD", usedAt: null }, data: { usedAt: new Date() } });
+    await tx.session.deleteMany({ where: { customerId } });
+    return customerId;
+  });
+}
