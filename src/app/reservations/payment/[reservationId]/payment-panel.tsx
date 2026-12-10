@@ -39,12 +39,12 @@ export function PaymentPanel({ reservationId, remainingMs, holdMs, total, seatsL
         // A fresh key per attempt: a retry after a decline is a new attempt, a double-click is not (the buttons are disabled).
         body: JSON.stringify({ reservationId, outcome, idempotencyKey: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}` }),
       });
-      const body = await response.json();
+      const body = await response.json().catch(() => ({}));
       if (response.ok && body.data.paymentStatus === "SUCCEEDED") {
         router.push(`/reservations/confirmation/${reservationId}`);
         return;
       }
-      setMessage(response.ok ? "Your payment was declined (simulated). No money was taken and your seats are still held, so you can try again." : body.error);
+      setMessage(response.ok ? "Your payment was declined (simulated). No money was taken and your seats are still held, so you can try again." : body.error ?? "Something went wrong on our side. Please try again in a moment.");
       if (!response.ok) router.refresh(); // shows the confirmed or expired state if that's why it was refused
     } catch {
       setMessage("We couldn't reach the payment service. Check your connection and try again.");
@@ -59,7 +59,7 @@ export function PaymentPanel({ reservationId, remainingMs, holdMs, total, seatsL
       router.push(seatsLink);
       return;
     }
-    setMessage(response ? (await response.json()).error : "We couldn't reach the booking service. Please try again.");
+    setMessage(response ? ((await response.json().catch(() => ({}))).error ?? "Something went wrong on our side. Please try again in a moment.") : "We couldn't reach the booking service. Please try again.");
     setBusy(null);
   }
 

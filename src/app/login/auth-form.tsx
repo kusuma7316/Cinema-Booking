@@ -28,7 +28,8 @@ export function AuthForm({ mode, next }: { mode: "login" | "register"; next: str
         router.refresh();
         return;
       }
-      setError((await response.json()).error ?? "Something went wrong. Please try again.");
+      // A server error may return an HTML page, not JSON: that is still "our problem", not "your connection".
+      setError((await response.json().catch(() => ({}))).error ?? "Something went wrong on our side. Please try again in a moment.");
     } catch {
       setError("We couldn't reach the server. Check your connection and try again.");
     }

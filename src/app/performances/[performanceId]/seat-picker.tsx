@@ -104,7 +104,7 @@ export function SeatPicker({ performanceId, seats, signedIn, initialSelected }: 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ performanceId, performanceSeatIds: selected, idempotencyKey: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}` }),
       });
-      const body = await response.json();
+      const body = await response.json().catch(() => ({}));
       if (response.ok) {
         router.push(`/reservations/payment/${body.data.id}`);
         return;
@@ -113,7 +113,7 @@ export function SeatPicker({ performanceId, seats, signedIn, initialSelected }: 
         router.push(signInHref);
         return;
       }
-      setNotice(body.issues?.[0]?.message ?? body.error);
+      setNotice(body.issues?.[0]?.message ?? body.error ?? "Something went wrong on our side. Please try again in a moment.");
       if (response.status === 409) await refresh();
     } catch {
       setNotice("We couldn't reach the booking service. Check your connection and try again.");
