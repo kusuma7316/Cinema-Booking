@@ -1,4 +1,5 @@
 import { getCurrentCustomer } from "@/lib/auth";
+import { logError } from "@/lib/log";
 import { BookingError, createReservation, reservationRequestSchema } from "@/lib/reservations";
 
 export async function POST(request: Request) {
@@ -18,7 +19,7 @@ export async function POST(request: Request) {
     return Response.json({ data: reservation }, { status: created ? 201 : 200 });
   } catch (error) {
     if (error instanceof BookingError) return Response.json({ error: error.message }, { status: error.status });
-    console.error("Reservation failed", error);
+    logError("reservation", error);
     return Response.json({ error: "We couldn't complete your reservation. Please try again." }, { status: 500 });
   }
 }

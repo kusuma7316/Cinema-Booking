@@ -1,4 +1,5 @@
 import { getCurrentCustomer } from "@/lib/auth";
+import { logError } from "@/lib/log";
 import { BookingError, payReservation, paymentRequestSchema } from "@/lib/reservations";
 
 export async function POST(request: Request) {
@@ -17,7 +18,7 @@ export async function POST(request: Request) {
     return Response.json({ data: await payReservation(parsed.data, customer.id) });
   } catch (error) {
     if (error instanceof BookingError) return Response.json({ error: error.message }, { status: error.status });
-    console.error("Payment failed", error);
+    logError("payment", error);
     return Response.json({ error: "We couldn't process your payment. Please try again." }, { status: 500 });
   }
 }

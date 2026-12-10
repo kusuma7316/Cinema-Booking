@@ -34,6 +34,7 @@ npm test             # Lint + every browser and API test (builds and starts its 
 npm run test:e2e     # Browser tests only (Playwright)
 npm run test:e2e:report  # Open the last HTML test report (with screenshots at 5 screen sizes)
 npm run test:reservations  # API checks only, against a server you started (default http://127.0.0.1:3000)
+npm run benchmark -- http://127.0.0.1:3123  # Response times, concurrency and PDF timings (production build)
 docker compose down  # Stop the local PostgreSQL container
 ```
 
@@ -57,13 +58,22 @@ docker compose down  # Stop the local PostgreSQL container
 
 - **Browser journeys** (`tests/e2e/`): browsing and search, seat selection and totals, the 10-seat limit, two customers competing for one seat, hold → declined payment → retry → ticket → PDF download, booking history, cancellation with refund, expired holds, unconfirmed accounts, URL tampering with other customers' bookings, sign-up with email confirmation, sign-in, lockout and password reset. Emails are read from Mailpit, exactly as a customer would.
 - **Responsive checks** at 320, 390, 768, 1024 and 1440px for What's on, the seat map, payment, ticket, My bookings and booking details. They check there's no sideways scrolling, the header stays on one row, the seat map fits and the main action is on screen. A screenshot of every page at every size is in the HTML report.
-- **API regression** (`scripts/test-reservations.mjs`): 53 checks covering concurrent bookings (including five customers racing for one seat), idempotency, payments, refunds, cancellation cut-off, ownership, tokens, PDFs and sign-in limits.
+- **API regression** (`scripts/test-reservations.mjs`): 57 checks covering concurrent bookings (including five customers racing for one seat), idempotency, payments, refunds, cancellation cut-off, ownership, tokens, PDFs and sign-in limits.
 
 Prerequisites: `docker compose up -d` (PostgreSQL and Mailpit) and seeded data (`npm run db:seed`). First time only: `npx playwright install chromium`. Tests only create `@example.test` customers and remove them afterwards.
 
 ### Email
 
 Locally, `docker compose up -d` also starts **Mailpit**, which catches every email the app sends: open <http://localhost:8025> to read confirmation and reset emails. Nothing reaches real inboxes. For a real deployment set `SMTP_URL` to your mail provider (for example `smtps://user:pass@smtp.example.com:465`), `MAIL_FROM`, and `APP_URL` to the public site address used in email links.
+
+## Security and performance
+
+The full audit (headers, sessions, authorization, database guarantees, privacy, dependencies and measured performance) is in [docs/SECURITY-PERFORMANCE-AUDIT.md](docs/SECURITY-PERFORMANCE-AUDIT.md). Highlights:
+
+- Security headers on every response (CSP, frame blocking, nosniff, referrer and permissions policies, HSTS in production).
+- API writes from other websites are refused; a customer can hold at most 10 seats at once.
+- The database itself guarantees one live booking per seat and at most one payment per booking.
+- Server logs never contain query values such as emails, hashes or tokens.
 
 ### Sign-in protection
 

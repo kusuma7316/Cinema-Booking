@@ -46,6 +46,7 @@ const hashToken = (token: string) => createHash("sha256").update(token).digest("
 export async function startSession(customerId: string) {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86_400_000);
+  await db.session.deleteMany({ where: { customerId, expiresAt: { lt: new Date() } } }); // prune this customer's stale sessions
   await db.session.create({ data: { customerId, tokenHash: hashToken(token), expiresAt } });
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -95,7 +96,11 @@ export async function signInLocked(email: string, ip: string) {
   return byEmail >= LOGIN_LIMITS.perEmail || byIp >= LOGIN_LIMITS.perIp;
 }
 
-export const recordFailedSignIn = (email: string, ip: string) => db.loginAttempt.create({ data: { email, ip } });
+export async function recordFailedSignIn(email: string, ip: string) {
+  await db.loginAttempt.create({ data: { email, ip } });
+  // Attempts only matter for the lockout window; drop anything older than a day.
+  await db.loginAttempt.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 86_400_000) } } });
+}
 export const clearFailedSignIns = (email: string) => db.loginAttempt.deleteMany({ where: { email } });
 
 // Only same-site paths are allowed as a post-login destination (no open redirects).
@@ -112,6 +117,7 @@ export const resetPasswordSchema = z.object({
 });
 
 async function issueToken(customerId: string, purpose: Purpose) {
+  await db.authToken.deleteMany({ where: { customerId, OR: [{ usedAt: { not: null } }, { expiresAt: { lt: new Date() } }] } });
   const token = randomBytes(32).toString("base64url");
   await db.authToken.create({ data: { customerId, purpose, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + TOKEN_TTL_MS[purpose]) } });
   return token;
