@@ -3,6 +3,7 @@ import "server-only";
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { z } from "zod";
 
 import { db } from "@/lib/db";
@@ -63,6 +64,9 @@ export async function endSession() {
 }
 
 export async function getCurrentCustomer() {
+  // The session lookup is per request by nature; without this, Next.js may try to prerender the query
+  // (Prisma reads the clock internally) and reports "unstable value new Date()".
+  await connection();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const session = await db.session.findUnique({
