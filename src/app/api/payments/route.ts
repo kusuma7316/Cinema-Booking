@@ -1,6 +1,10 @@
+import { getCurrentCustomer } from "@/lib/auth";
 import { BookingError, payReservation, paymentRequestSchema } from "@/lib/reservations";
 
 export async function POST(request: Request) {
+  const customer = await getCurrentCustomer();
+  if (!customer) return Response.json({ error: "Please sign in to pay." }, { status: 401 });
+
   const body = await request.json().catch(() => null);
   const parsed = paymentRequestSchema.safeParse(body);
 
@@ -9,7 +13,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    return Response.json({ data: await payReservation(parsed.data) });
+    return Response.json({ data: await payReservation(parsed.data, customer.id) });
   } catch (error) {
     if (error instanceof BookingError) return Response.json({ error: error.message }, { status: error.status });
     console.error("Payment failed", error);

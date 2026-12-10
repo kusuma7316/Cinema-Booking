@@ -7,7 +7,7 @@ import styles from "./reservations.module.css";
 type SummarySeat = { id: string; label: string; seatType: string; unitPrice: string };
 type SummaryProps = { title: string; venue: string; startsAt: Date; seats: SummarySeat[]; details?: [string, ReactNode][] };
 
-const STEPS = ["Seats", "Details", "Payment", "Confirmed"];
+const STEPS = ["Seats", "Payment", "Confirmed"];
 
 const Check = () => (
   <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>

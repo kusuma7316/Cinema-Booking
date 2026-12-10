@@ -36,15 +36,17 @@ docker compose down  # Stop the local PostgreSQL container
 
 ## How booking works
 
-1. The customer picks seats for an upcoming performance. Categories run by row: A–B Standard £10, C–D Premium £15, E–F VIP £20 (row A is nearest the screen). They enter their name and email. Performances that have already started can't be booked or paid for.
-2. `POST /api/reservations` locks the chosen seats in PostgreSQL (`SELECT … FOR UPDATE`), re-reads prices from the database and creates a `PENDING_PAYMENT` reservation with a `KB-` booking reference. The seats are `HELD` for 10 minutes.
-3. The payment page (`/reservations/payment/<id>`) shows a countdown and two mock buttons. `POST /api/payments` re-checks the hold and show time, then either confirms the booking (seats `BOOKED`, payment `SUCCEEDED`) or records a failed attempt so the customer can retry while the hold lasts. No card details are collected.
-4. The confirmation page (`/reservations/confirmation/<id>`) is shown only for confirmed bookings and includes a digital ticket. Its QR code holds a random ticket code, never customer details.
-5. Unpaid holds are released automatically the next time anyone views, books or pays for that performance.
+1. Anyone can browse What's on and the seat maps. Categories run by row: A–B Standard £10, C–D Premium £15, E–F VIP £20 (row A is nearest the screen).
+2. Booking needs an account (`/register`, `/login`). Passwords are stored as salted scrypt hashes; sessions are random tokens in an httpOnly cookie, stored in the database only as SHA-256 hashes. A selection made while signed out is kept through sign-in.
+3. **Continue to payment** on the seat map immediately locks the chosen seats in PostgreSQL (`SELECT … FOR UPDATE`) and creates a `PENDING_PAYMENT` reservation held for 10 minutes. Two customers can never hold the same seat: the second gets "just taken".
+4. The seat map refreshes availability every 5 seconds (and when you return to the tab), so seats other customers take disappear and are removed from your selection with a message.
+5. The payment page shows a countdown, mock Pay / Decline buttons and **Cancel and release these seats**. Paying confirms the booking (seats `BOOKED`); the confirmation page has a printable ticket whose QR holds a random ticket code, never customer details.
+6. Bookings, payment and tickets belong to the account that made them: anyone else gets "not found". **My bookings** (`/account`) lists your tickets and unpaid holds.
+7. Unpaid holds expire automatically and their seats go back on sale.
 
-Two customers can never hold or pay for the same seat, and repeating a request (double-click, retry) never creates a second reservation or payment. `npm run test:reservations` checks all of this against the running app.
+`npm run test:reservations` checks all of this against the running app, including concurrent bookings by several accounts.
 
-Booking and payment pages are reached by their unguessable reservation ID (guest checkout, no login), and times are shown in UK time (`Europe/London`).
+Known limits (prototype): no email verification, password reset or login rate limiting yet.
 
 The database is local to Docker and contains fictional data only. The supplied seed script resets the project tables before inserting the baseline catalogue and seat inventory.
 

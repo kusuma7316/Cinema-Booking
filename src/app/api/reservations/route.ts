@@ -1,6 +1,10 @@
+import { getCurrentCustomer } from "@/lib/auth";
 import { BookingError, createReservation, reservationRequestSchema } from "@/lib/reservations";
 
 export async function POST(request: Request) {
+  const customer = await getCurrentCustomer();
+  if (!customer) return Response.json({ error: "Please sign in to book seats." }, { status: 401 });
+
   const body = await request.json().catch(() => null);
   const parsed = reservationRequestSchema.safeParse(body);
 
@@ -9,7 +13,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { created, reservation } = await createReservation(parsed.data);
+    const { created, reservation } = await createReservation(parsed.data, customer.id);
     return Response.json({ data: reservation }, { status: created ? 201 : 200 });
   } catch (error) {
     if (error instanceof BookingError) return Response.json({ error: error.message }, { status: error.status });

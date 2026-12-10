@@ -1,0 +1,14 @@
+.wrap { display: grid; justify-items: center; padding-top: 24px; }
+.panel { display: grid; gap: 24px; width: min(440px, 100%); padding: 32px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.panel header { display: grid; gap: 6px; }
+.panel header p { color: var(--muted); }
+.form { display: grid; gap: 18px; }
+.field { display: grid; gap: 6px; }
+.field label { font-size: var(--text-sm); font-weight: 600; }
+.field input { min-height: 44px; padding: 0 12px; border: 1px solid oklch(0.8 0.012 230); border-radius: var(--radius-sm); background: var(--surface); transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out); }
+.field input:hover { border-color: var(--muted); }
+.field input:focus-visible { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in oklch, var(--focus) 25%, transparent); }
+.hint { color: var(--muted); font-size: var(--text-xs); }
+.switch { color: var(--muted); font-size: var(--text-sm); text-align: center; }
+
+@media (max-width: 520px) { .panel { padding: 24px 20px; } }

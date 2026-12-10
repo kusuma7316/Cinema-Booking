@@ -160,8 +160,9 @@ ol, ul { list-style: none; }
 .site-brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; }
 .site-brand svg { color: var(--accent); }
 .site-nav { display: flex; gap: 4px; font-size: var(--text-sm); }
-.site-nav a { padding: 8px 12px; border-radius: var(--radius-sm); color: oklch(0.8 0.015 230); transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out); }
-.site-nav a:hover { color: oklch(0.965 0.004 230); background: var(--night-2); }
+.site-nav { align-items: center; }
+.site-nav a, .site-signout { padding: 8px 12px; border: 0; border-radius: var(--radius-sm); color: oklch(0.8 0.015 230); background: transparent; font-size: var(--text-sm); cursor: pointer; transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out); }
+.site-nav a:hover, .site-signout:hover { color: oklch(0.965 0.004 230); background: var(--night-2); }
 
 @media (max-width: 640px) {
   :root { --gutter: 16px; }

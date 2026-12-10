@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import QRCode from "qrcode";
 
 import { formatDate, formatPrice, formatTime } from "@/lib/format";
+import { getCurrentCustomer } from "@/lib/auth";
 import { getReservationDetails } from "@/lib/reservations";
 import { CheckoutSteps, OrderSummary, summaryFromReservation } from "../../booking-summary";
 import styles from "../../reservations.module.css";
@@ -14,7 +15,11 @@ export const metadata: Metadata = { title: "Your booking" };
 
 export default async function ConfirmationPage({ params }: { params: Promise<{ reservationId: string }> }) {
   const { reservationId } = await params;
-  const reservation = await getReservationDetails(reservationId);
+  const customer = await getCurrentCustomer();
+  if (!customer) redirect(`/login?next=${encodeURIComponent(`/reservations/confirmation/${reservationId}`)}`);
+  const found = await getReservationDetails(reservationId);
+  // Another customer's booking is indistinguishable from a missing one.
+  const reservation = found?.customerId === customer.id ? found : null;
   if (!reservation) notFound();
   if (reservation.status === "PENDING_PAYMENT") redirect(`/reservations/payment/${reservation.id}`);
   if (reservation.status !== "CONFIRMED" || !reservation.ticketCode) notFound();
@@ -31,7 +36,7 @@ export default async function ConfirmationPage({ params }: { params: Promise<{ r
   return (
     <main className="page theme-light">
       <div className="container">
-        <CheckoutSteps current={3} />
+        <CheckoutSteps current={2} />
         <div className={styles.layout}>
           <div className={styles.main}>
             <header className={styles.success}>

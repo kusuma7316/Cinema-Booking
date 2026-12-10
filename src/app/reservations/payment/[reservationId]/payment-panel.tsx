@@ -19,7 +19,7 @@ type Props = { reservationId: string; remainingMs: number; holdMs: number; total
 export function PaymentPanel({ reservationId, remainingMs, holdMs, total, seatsLink }: Props) {
   const router = useRouter();
   const [left, setLeft] = useState(remainingMs);
-  const [busy, setBusy] = useState<"SUCCESS" | "FAILURE" | null>(null);
+  const [busy, setBusy] = useState<"SUCCESS" | "FAILURE" | "CANCEL" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   // Counts down from the server's expiry time; the server re-checks expiry on every payment anyway.
@@ -49,6 +49,17 @@ export function PaymentPanel({ reservationId, remainingMs, holdMs, total, seatsL
     } catch {
       setMessage("We couldn't reach the payment service. Check your connection and try again.");
     }
+    setBusy(null);
+  }
+
+  async function cancel() {
+    setBusy("CANCEL");
+    const response = await fetch(`/api/reservations/${reservationId}/cancel`, { method: "POST" }).catch(() => null);
+    if (response?.ok) {
+      router.push(seatsLink);
+      return;
+    }
+    setMessage(response ? (await response.json()).error : "We couldn't reach the booking service. Please try again.");
     setBusy(null);
   }
 
@@ -82,6 +93,9 @@ export function PaymentPanel({ reservationId, remainingMs, holdMs, total, seatsL
               {busy === "FAILURE" ? "Processing…" : "Simulate a declined payment"}
             </button>
           </div>
+          <button type="button" className={styles.cancel} disabled={busy !== null} onClick={cancel}>
+            {busy === "CANCEL" ? "Releasing seats…" : "Cancel and release these seats"}
+          </button>
         </>
       )}
     </>

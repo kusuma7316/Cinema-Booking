@@ -11,10 +11,6 @@ export const HOLD_MINUTES = 10;
 export const reservationRequestSchema = z.object({
   performanceId: z.uuid(),
   performanceSeatIds: z.array(z.uuid()).min(1, "Select at least one seat.").max(10, "You can book up to 10 seats at once."),
-  customer: z.object({
-    displayName: z.string().trim().min(1, "Full name is required.").max(100),
-    email: z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address.")),
-  }),
   idempotencyKey: z.string().trim().min(8).max(100),
 });
 
@@ -71,17 +67,13 @@ function toResponse(reservation: Prisma.ReservationGetPayload<typeof reservation
   };
 }
 
-export async function createReservation(input: ReservationRequest) {
+// The customer always comes from the signed-in session, never from the request body.
+export async function createReservation(input: ReservationRequest, customerId: string) {
   const seatIds = [...new Set(input.performanceSeatIds)];
+  const customer = { id: customerId };
 
   try {
     return await db.$transaction(async (tx) => {
-      // Upsert in SQL so two first-time bookings with the same email can't race on the unique index.
-      const [customer] = await tx.$queryRaw<{ id: string }[]>`
-        INSERT INTO customers (id, display_name, email) VALUES (gen_random_uuid(), ${input.customer.displayName}, ${input.customer.email})
-        ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email
-        RETURNING id::text`;
-
       const performance = await tx.performance.findUnique({ where: { id: input.performanceId }, select: { status: true, startsAt: true } });
       if (performance?.status !== "SCHEDULED") throw new BookingError("This performance is not available for booking.", 404);
       if (performance.startsAt <= new Date()) throw new BookingError("This performance has already started and can no longer be booked.", 409);
@@ -145,8 +137,9 @@ export const paymentRequestSchema = z.object({
 export type PaymentRequest = z.infer<typeof paymentRequestSchema>;
 
 // Mock payment. The browser only chooses the simulated outcome; amounts and every status change come from the database.
-export async function payReservation(input: PaymentRequest) {
-  const target = await db.reservation.findUnique({ where: { id: input.reservationId }, select: { performanceId: true } });
+export async function payReservation(input: PaymentRequest, customerId: string) {
+  // Someone else's booking looks exactly like a missing one.
+  const target = await db.reservation.findFirst({ where: { id: input.reservationId, customerId }, select: { performanceId: true } });
   if (!target) throw new BookingError("Reservation not found.", 404);
   await releaseExpiredHolds(db, target.performanceId);
 
@@ -215,3 +208,47 @@ export type ReservationDetails = NonNullable<Awaited<ReturnType<typeof getReserv
 
 export const holdRemainingMs = (reservation: { status: string; expiresAt: Date | null }) =>
   reservation.status === "PENDING_PAYMENT" && reservation.expiresAt ? Math.max(0, reservation.expiresAt.getTime() - Date.now()) : 0;
+
+// Customer-initiated cancel of an unpaid hold: seats go straight back on sale. Paid bookings can't be cancelled here.
+export async function cancelReservation(reservationId: string, customerId: string) {
+  if (!z.uuid().safeParse(reservationId).success) throw new BookingError("Reservation not found.", 404);
+  return db.$transaction(async (tx) => {
+    const [reservation] = await tx.$queryRaw<{ status: string }[]>`
+      SELECT status::text FROM reservations WHERE id = ${reservationId}::uuid AND customer_id = ${customerId}::uuid FOR UPDATE`;
+    if (!reservation) throw new BookingError("Reservation not found.", 404);
+    if (reservation.status === "CONFIRMED") throw new BookingError("Paid bookings can't be cancelled online.", 409);
+    if (reservation.status !== "PENDING_PAYMENT") return { status: reservation.status };
+
+    await tx.$executeRaw`
+      WITH released AS (
+        UPDATE reservation_seats SET status = 'RELEASED'
+        WHERE reservation_id = ${reservationId}::uuid AND status = 'ACTIVE'
+        RETURNING performance_seat_id
+      ), failed_payments AS (
+        UPDATE payments SET status = 'FAILED', updated_at = now()
+        WHERE reservation_id = ${reservationId}::uuid AND status = 'PENDING'
+      )
+      UPDATE performance_seats SET status = 'AVAILABLE', version = version + 1, updated_at = now()
+      WHERE id IN (SELECT performance_seat_id FROM released) AND status = 'HELD'`;
+    await tx.reservation.update({ where: { id: reservationId }, data: { status: "CANCELLED" } });
+    return { status: "CANCELLED" };
+  });
+}
+
+export async function listCustomerReservations(customerId: string) {
+  return db.reservation.findMany({
+    where: { customerId, status: { in: ["CONFIRMED", "PENDING_PAYMENT"] } },
+    include: {
+      performance: { include: { production: true, auditorium: { include: { venue: true } } } },
+      seats: { include: { performanceSeat: { include: { seat: true } } } },
+    },
+    orderBy: { performance: { startsAt: "asc" } },
+  });
+}
+
+// Lightweight availability for the live seat map.
+export async function getSeatStatuses(performanceId: string) {
+  if (!z.uuid().safeParse(performanceId).success) return null;
+  await releaseExpiredHolds(db, performanceId);
+  return db.performanceSeat.findMany({ where: { performanceId }, select: { id: true, status: true } });
+}

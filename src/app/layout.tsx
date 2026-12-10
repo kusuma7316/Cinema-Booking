@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
+import { Suspense } from "react";
 
+import { AccountNav } from "./account-nav";
 import "./globals.css";
 
 const sans = Geist({ subsets: ["latin"], variable: "--font-sans" });
@@ -27,6 +29,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </Link>
             <nav className="site-nav" aria-label="Main">
               <Link href="/productions">What&apos;s on</Link>
+              {/* Reads the session cookie, so it streams in behind its own boundary. */}
+              <Suspense fallback={null}>
+                <AccountNav />
+              </Suspense>
             </nav>
           </div>
         </header>

@@ -48,8 +48,10 @@ model Customer {
   id           String        @id @default(uuid()) @db.Uuid
   displayName  String        @map("display_name")
   email        String        @unique
+  passwordHash String?       @map("password_hash")
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   reservations Reservation[]
+  sessions     Session[]
 
   @@map("customers")
 }
@@ -184,4 +186,16 @@ model Payment {
 
   @@unique([reservationId, idempotencyKey])
   @@map("payments")
+}
+
+model Session {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  tokenHash  String   @unique @map("token_hash")
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("sessions")
 }

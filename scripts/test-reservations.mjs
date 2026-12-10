@@ -1,7 +1,7 @@
 // Reservation API checks. Needs the app running and seeded data:
 //   npm run dev            (in one terminal)
 //   npm run test:reservations [-- http://127.0.0.1:3000]
-// Only touches customers with @example.test emails, and removes them at the start and end.
+// Only touches customers with @example.test emails (and their sessions), and removes them at the start and end.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
@@ -11,26 +11,34 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const performanceId = "00000000-0000-4000-8000-000000000204";
 const otherPerformanceId = "00000000-0000-4000-8000-000000000201";
 
-const post = async (body) => {
-  const response = await fetch(`${baseUrl}/api/reservations`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return { status: response.status, body: await response.json() };
+const PASSWORD = "correct-horse-battery";
+const api = async (path, body, cookie) => {
+  const response = await fetch(`${baseUrl}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(cookie && { Cookie: cookie }) }, body: JSON.stringify(body ?? {}) });
+  return { status: response.status, body: await response.json(), cookie: response.headers.get("set-cookie")?.split(";")[0] };
 };
-const booking = (performanceSeatIds, { email = `${randomUUID()}@example.test`, key = randomUUID() } = {}) => ({
-  performanceId, performanceSeatIds, customer: { displayName: "Test Customer", email }, idempotencyKey: key,
-});
-const pay = async (reservationId, outcome = "SUCCESS", idempotencyKey = randomUUID(), extra = {}) => {
-  const response = await fetch(`${baseUrl}/api/payments`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reservationId, outcome, idempotencyKey, ...extra }) });
-  return { status: response.status, body: await response.json() };
+// Every booking needs an account; by default each call signs up a brand-new customer.
+const signUp = async (email = `${randomUUID()}@example.test`) => {
+  const result = await api("/api/auth/register", { displayName: "Test Customer", email, password: PASSWORD });
+  assert.equal(result.status, 201, JSON.stringify(result.body));
+  return { cookie: result.cookie, email };
 };
-const hold = async (seats) => {
-  const { status, body } = await post(booking(seats));
-  assert.equal(status, 201);
-  return body.data;
+const post = async (body, cookie) => {
+  cookie ??= (await signUp()).cookie;
+  return { ...(await api("/api/reservations", body, cookie)), cookie };
 };
-const page = async (path) => {
-  const response = await fetch(`${baseUrl}${path}`);
+const booking = (performanceSeatIds, { key = randomUUID() } = {}) => ({ performanceId, performanceSeatIds, idempotencyKey: key });
+const pay = (reservation, outcome = "SUCCESS", idempotencyKey = randomUUID(), extra = {}) =>
+  api("/api/payments", { reservationId: reservation.id, outcome, idempotencyKey, ...extra }, reservation.cookie);
+const hold = async (seats, cookie) => {
+  const result = await post(booking(seats), cookie);
+  assert.equal(result.status, 201, JSON.stringify(result.body));
+  return { ...result.body.data, cookie: result.cookie };
+};
+const page = async (path, cookie) => {
+  const response = await fetch(`${baseUrl}${path}`, { headers: cookie ? { Cookie: cookie } : {} });
   return { status: response.status, html: await response.text() };
 };
+const notFoundPage = ({ status, html }) => status === 404 || (html.includes("find that page") && html.includes("noindex"));
 const query = async (sql, params) => (await pool.query(sql, params)).rows;
 const freeSeats = async (count, perf = performanceId) => {
   const rows = await query("SELECT id FROM performance_seats WHERE performance_id = $1 AND status = 'AVAILABLE' ORDER BY id LIMIT $2", [perf, count]);
@@ -74,10 +82,6 @@ const tests = {
     await withPerformanceStarted(async () => assert.equal((await post(booking([seat]))).status, 409));
     assert.equal(await seatStatus(seat), "AVAILABLE");
   },
-  async "invalid email is rejected"() {
-    const { status } = await post(booking(await freeSeats(1), { email: "not-an-email" }));
-    assert.equal(status, 400);
-  },
   async "no seats is rejected"() {
     assert.equal((await post(booking([]))).status, 400);
   },
@@ -118,19 +122,20 @@ const tests = {
   },
   async "duplicate request creates no duplicate reservation"() {
     const request = booking(await freeSeats(2));
-    const results = await Promise.all([post(request), post(request), post(request)]);
+    const { cookie } = await signUp();
+    const results = await Promise.all([post(request, cookie), post(request, cookie), post(request, cookie)]);
     assert.deepEqual(results.map((r) => r.status).sort(), [200, 200, 201]);
     assert.equal(new Set(results.map((r) => r.body.data.bookingReference)).size, 1);
     const [{ count }] = await query("SELECT count(*)::int AS count FROM reservations WHERE idempotency_key = $1", [request.idempotencyKey]);
     assert.equal(count, 1);
   },
   async "failure mid-transaction rolls everything back"() {
-    // The customer row is written first; a seat from another performance then fails the booking.
-    const email = `${randomUUID()}@example.test`;
+    // The seat rows are locked first; a seat from another performance then fails the booking.
+    const { cookie, email } = await signUp();
     const [seat] = await freeSeats(1);
     const [foreignSeat] = await freeSeats(1, otherPerformanceId);
-    assert.equal((await post(booking([seat, foreignSeat], { email }))).status, 400);
-    assert.equal((await query("SELECT 1 FROM customers WHERE email = $1", [email])).length, 0);
+    assert.equal((await post(booking([seat, foreignSeat]), cookie)).status, 400);
+    assert.equal((await query("SELECT 1 FROM reservations r JOIN customers c ON c.id = r.customer_id WHERE c.email = $1", [email])).length, 0);
     assert.equal(await seatStatus(seat), "AVAILABLE");
   },
   async "expired hold is released and the seat can be booked again"() {
@@ -146,14 +151,14 @@ const tests = {
   async "successful payment confirms the booking"() {
     const seats = await freeSeats(2);
     const reservation = await hold(seats);
-    const { status, body } = await pay(reservation.id);
+    const { status, body } = await pay(reservation);
     assert.equal(status, 200);
     assert.equal(body.data.paymentStatus, "SUCCEEDED");
     const [row] = await query("SELECT status, ticket_code FROM reservations WHERE id = $1", [reservation.id]);
     assert.equal(row.status, "CONFIRMED");
     assert.match(row.ticket_code, /^[0-9a-f]{32}$/);
     for (const seat of seats) assert.equal(await seatStatus(seat), "BOOKED");
-    const confirmation = await page(`/reservations/confirmation/${reservation.id}`);
+    const confirmation = await page(`/reservations/confirmation/${reservation.id}`, reservation.cookie);
     assert.equal(confirmation.status, 200);
     assert.ok(confirmation.html.includes(reservation.bookingReference) && confirmation.html.includes(body.data.paymentReference));
     assert.ok(!confirmation.html.includes(row.ticket_code), "ticket code should only be inside the QR image");
@@ -161,11 +166,11 @@ const tests = {
   async "failed payment keeps the hold, and a retry can succeed"() {
     const [seat] = await freeSeats(1);
     const reservation = await hold([seat]);
-    const failedAttempt = await pay(reservation.id, "FAILURE");
+    const failedAttempt = await pay(reservation, "FAILURE");
     assert.equal(failedAttempt.body.data.paymentStatus, "FAILED");
     assert.equal((await query("SELECT status FROM reservations WHERE id = $1", [reservation.id]))[0].status, "PENDING_PAYMENT");
     assert.equal(await seatStatus(seat), "HELD");
-    assert.equal((await pay(reservation.id)).body.data.paymentStatus, "SUCCEEDED");
+    assert.equal((await pay(reservation)).body.data.paymentStatus, "SUCCEEDED");
     const payments = await query("SELECT status FROM payments WHERE reservation_id = $1 ORDER BY created_at", [reservation.id]);
     assert.deepEqual(payments.map((row) => row.status), ["FAILED", "SUCCEEDED"]);
     assert.equal(await seatStatus(seat), "BOOKED");
@@ -174,35 +179,35 @@ const tests = {
     const [seat] = await freeSeats(1);
     const reservation = await hold([seat]);
     await query("UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id = $1", [reservation.id]);
-    assert.equal((await pay(reservation.id)).status, 409);
+    assert.equal((await pay(reservation)).status, 409);
     assert.equal((await query("SELECT status FROM reservations WHERE id = $1", [reservation.id]))[0].status, "EXPIRED");
     assert.equal(await seatStatus(seat), "AVAILABLE");
   },
   async "payment after the show starts is rejected"() {
     const [seat] = await freeSeats(1);
     const reservation = await hold([seat]);
-    await withPerformanceStarted(async () => assert.equal((await pay(reservation.id)).status, 409));
+    await withPerformanceStarted(async () => assert.equal((await pay(reservation)).status, 409));
     assert.equal(await seatStatus(seat), "HELD");
   },
   async "repeated payment request is idempotent"() {
     const reservation = await hold(await freeSeats(1));
     const key = randomUUID();
-    const first = await pay(reservation.id, "SUCCESS", key);
-    const second = await pay(reservation.id, "SUCCESS", key);
+    const first = await pay(reservation, "SUCCESS", key);
+    const second = await pay(reservation, "SUCCESS", key);
     assert.deepEqual([first.status, second.status], [200, 200]);
     assert.equal(first.body.data.paymentReference, second.body.data.paymentReference);
   },
   async "double-click payment makes one successful payment"() {
     const reservation = await hold(await freeSeats(1));
     const key = randomUUID();
-    const results = await Promise.all([pay(reservation.id, "SUCCESS", key), pay(reservation.id, "SUCCESS", key)]);
+    const results = await Promise.all([pay(reservation, "SUCCESS", key), pay(reservation, "SUCCESS", key)]);
     assert.deepEqual(results.map((r) => r.body.data.paymentStatus), ["SUCCEEDED", "SUCCEEDED"]);
     const [{ count }] = await query("SELECT count(*)::int AS count FROM payments WHERE reservation_id = $1 AND status = 'SUCCEEDED'", [reservation.id]);
     assert.equal(count, 1);
   },
   async "simultaneous payments: only one transition"() {
     const reservation = await hold(await freeSeats(1));
-    const results = await Promise.all([pay(reservation.id), pay(reservation.id), pay(reservation.id, "FAILURE")]);
+    const results = await Promise.all([pay(reservation), pay(reservation), pay(reservation, "FAILURE")]);
     const succeeded = results.filter((r) => r.body.data?.paymentStatus === "SUCCEEDED");
     assert.equal(succeeded.length, 1);
     const [{ count }] = await query("SELECT count(*)::int AS count FROM payments WHERE reservation_id = $1 AND status = 'SUCCEEDED'", [reservation.id]);
@@ -212,7 +217,7 @@ const tests = {
     const [a, b] = await freeSeats(2);
     const reservation = await hold([a, b]);
     await query("UPDATE performance_seats SET status = 'BLOCKED' WHERE id = $1", [b]);
-    assert.equal((await pay(reservation.id)).status, 409);
+    assert.equal((await pay(reservation)).status, 409);
     const [row] = await query("SELECT r.status, p.status AS payment FROM reservations r JOIN payments p ON p.reservation_id = r.id WHERE r.id = $1", [reservation.id]);
     assert.deepEqual(row, { status: "PENDING_PAYMENT", payment: "PENDING" });
     assert.equal(await seatStatus(a), "HELD");
@@ -220,22 +225,22 @@ const tests = {
   },
   async "amount sent by the browser is ignored"() {
     const reservation = await hold(await freeSeats(2));
-    const { body } = await pay(reservation.id, "SUCCESS", randomUUID(), { amount: "0.01" });
+    const { body } = await pay(reservation, "SUCCESS", randomUUID(), { amount: "0.01" });
     assert.equal(body.data.amount, reservation.total);
     const [{ amount }] = await query("SELECT amount::text FROM payments WHERE reservation_id = $1 AND status = 'SUCCEEDED'", [reservation.id]);
     assert.equal(amount, reservation.total);
   },
   async "unknown booking URLs are not found"() {
-    assert.equal((await pay(randomUUID())).status, 404);
+    const { cookie } = await signUp();
+    assert.equal((await pay({ id: randomUUID(), cookie })).status, 404);
     for (const path of [`/reservations/payment/${randomUUID()}`, `/reservations/confirmation/${randomUUID()}`, "/reservations/payment/not-a-uuid"]) {
       // Pages stream, so Next.js may send 200 + noindex before notFound() runs; what matters is the not-found content.
-      const { status, html } = await page(path);
-      assert.ok(status === 404 || (html.includes("find that page") && html.includes("noindex")), path);
+      assert.ok(notFoundPage(await page(path, cookie)), path);
     }
   },
   async "unpaid booking never shows a confirmation"() {
     const reservation = await hold(await freeSeats(1));
-    const { html } = await page(`/reservations/confirmation/${reservation.id}`);
+    const { html } = await page(`/reservations/confirmation/${reservation.id}`, reservation.cookie);
     assert.ok(html.includes(`NEXT_REDIRECT;replace;/reservations/payment/${reservation.id}`), "should redirect to payment");
     assert.ok(!html.includes("Booking confirmed") && !html.includes(reservation.bookingReference));
   },
@@ -244,10 +249,86 @@ const tests = {
     const first = await hold([seat]);
     await query("UPDATE reservations SET expires_at = now() - interval '1 second' WHERE id = $1", [first.id]);
     const second = await hold([seat]);
-    const results = await Promise.all([pay(first.id), pay(second.id)]);
+    const results = await Promise.all([pay(first), pay(second)]);
     assert.deepEqual(results.map((r) => r.status), [409, 200]);
     const [{ count }] = await query("SELECT count(*)::int AS count FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id WHERE rs.performance_seat_id = $1 AND r.status = 'CONFIRMED'", [seat]);
     assert.equal(count, 1);
+  },
+
+  // ---- Accounts and ownership ----
+  async "booking and paying require sign-in"() {
+    assert.equal((await api("/api/reservations", booking(await freeSeats(1)))).status, 401);
+    assert.equal((await api("/api/payments", { reservationId: randomUUID(), outcome: "SUCCESS", idempotencyKey: randomUUID() })).status, 401);
+    const { html } = await page(`/reservations/payment/${randomUUID()}`);
+    assert.ok(html.includes("NEXT_REDIRECT") && html.includes("/login?next="), "signed-out payment page should send you to sign in");
+  },
+  async "registration is validated and emails are unique"() {
+    assert.equal((await api("/api/auth/register", { displayName: "X", email: "not-an-email", password: PASSWORD })).status, 400);
+    assert.equal((await api("/api/auth/register", { displayName: "X", email: `${randomUUID()}@example.test`, password: "short" })).status, 400);
+    const { email } = await signUp();
+    assert.equal((await api("/api/auth/register", { displayName: "X", email: email.toUpperCase(), password: PASSWORD })).status, 409);
+  },
+  async "a pre-accounts guest record can be claimed once"() {
+    const email = `${randomUUID()}@example.test`;
+    await query("INSERT INTO customers (id, display_name, email) VALUES (gen_random_uuid(), 'Old Guest', $1)", [email]);
+    const claims = await Promise.all([1, 2].map(() => api("/api/auth/register", { displayName: "New Name", email, password: PASSWORD })));
+    assert.deepEqual(claims.map((r) => r.status).sort(), [201, 409], "only one sign-up may claim the record");
+    assert.equal((await query("SELECT count(*)::int AS n FROM customers WHERE email = $1", [email]))[0].n, 1);
+  },
+  async "passwords are stored only as salted hashes"() {
+    const { email } = await signUp();
+    const [{ password_hash: stored }] = await query("SELECT password_hash FROM customers WHERE email = $1", [email]);
+    assert.match(stored, /^scrypt\$[\w-]+\$[\w-]+$/);
+    assert.ok(!stored.includes(PASSWORD));
+    const [{ token_hash: token }] = await query("SELECT s.token_hash FROM sessions s JOIN customers c ON c.id = s.customer_id WHERE c.email = $1", [email]);
+    assert.match(token, /^[0-9a-f]{64}$/);
+  },
+  async "sign in, wrong password and sign out"() {
+    const { email } = await signUp();
+    const wrong = await api("/api/auth/login", { email, password: "not-the-password" });
+    const unknown = await api("/api/auth/login", { email: `${randomUUID()}@example.test`, password: PASSWORD });
+    assert.deepEqual([wrong.status, unknown.status], [401, 401]);
+    assert.equal(wrong.body.error, unknown.body.error, "unknown email and wrong password must look identical");
+    const login = await api("/api/auth/login", { email, password: PASSWORD });
+    assert.equal(login.status, 200);
+    const reservation = await hold(await freeSeats(1), login.cookie);
+    await api("/api/auth/logout", {}, login.cookie);
+    assert.equal((await pay(reservation)).status, 401, "a signed-out session must stop working");
+  },
+  async "another customer can't see, pay for or cancel my booking"() {
+    const mine = await hold(await freeSeats(1));
+    const { cookie: theirs } = await signUp();
+    assert.equal((await pay({ id: mine.id, cookie: theirs })).status, 404);
+    assert.equal((await api(`/api/reservations/${mine.id}/cancel`, {}, theirs)).status, 404);
+    assert.ok(notFoundPage(await page(`/reservations/payment/${mine.id}`, theirs)));
+    assert.ok(!(await page(`/reservations/payment/${mine.id}`, theirs)).html.includes(mine.bookingReference));
+    assert.equal((await query("SELECT status FROM reservations WHERE id = $1", [mine.id]))[0].status, "PENDING_PAYMENT");
+  },
+  async "cancelling a hold releases the seats at once"() {
+    const [seat] = await freeSeats(1);
+    const reservation = await hold([seat]);
+    assert.equal((await api(`/api/reservations/${reservation.id}/cancel`, {}, reservation.cookie)).status, 200);
+    const [row] = await query("SELECT r.status, p.status AS payment FROM reservations r JOIN payments p ON p.reservation_id = r.id WHERE r.id = $1", [reservation.id]);
+    assert.deepEqual(row, { status: "CANCELLED", payment: "FAILED" });
+    assert.equal(await seatStatus(seat), "AVAILABLE");
+    assert.equal((await pay(reservation)).status, 409, "a cancelled hold can't be paid");
+    await hold([seat]); // someone else can take it straight away
+  },
+  async "live seat status shows other customers' holds"() {
+    const [seat] = await freeSeats(1);
+    await hold([seat]);
+    const response = await fetch(`${baseUrl}/api/performances/${performanceId}/seats`);
+    const { data } = await response.json();
+    assert.equal(data.find((item) => item.id === seat).status, "HELD");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  },
+  async "sign-in only redirects to same-site pages"() {
+    const { cookie } = await signUp();
+    for (const next of ["//evil.example/x", "https://evil.example", "/\\evil.example"]) {
+      const { html } = await page(`/login?next=${encodeURIComponent(next)}`, cookie);
+      // The page echoes its own URL in its payload, so check where the redirect actually goes.
+      assert.match(html, /NEXT_REDIRECT;replace;\/productions;/, next);
+    }
   },
 };
 

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { getCurrentCustomer } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDate, formatTime } from "@/lib/format";
 import { releaseExpiredHolds } from "@/lib/reservations";
@@ -9,8 +10,12 @@ import styles from "./page.module.css";
 
 export const instant = false;
 
-export default async function PerformancePage({ params }: { params: Promise<{ performanceId: string }> }) {
+type Props = { params: Promise<{ performanceId: string }>; searchParams: Promise<{ seats?: string }> };
+
+export default async function PerformancePage({ params, searchParams }: Props) {
   const { performanceId } = await params;
+  const initialSelected = (await searchParams).seats?.split(",").filter(Boolean) ?? []; // restored after sign-in
+  const customer = await getCurrentCustomer();
   await releaseExpiredHolds(db, performanceId).catch(() => undefined); // invalid id → notFound below
   const performance = await db.performance
     .findUnique({ where: { id: performanceId }, include: { production: true, auditorium: { include: { venue: true } }, performanceSeats: { include: { seat: true } } } })
@@ -46,7 +51,7 @@ export default async function PerformancePage({ params }: { params: Promise<{ pe
             {" · "}{performance.auditorium.venue.name}, {performance.auditorium.name}
           </p>
         </header>
-        <SeatPicker performanceId={performance.id} seats={seats} />
+        <SeatPicker performanceId={performance.id} seats={seats} signedIn={Boolean(customer)} initialSelected={initialSelected} />
       </div>
     </main>
   );

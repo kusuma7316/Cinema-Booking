@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { getCurrentCustomer } from "@/lib/auth";
 import { getReservationDetails, holdRemainingMs, HOLD_MINUTES } from "@/lib/reservations";
 import { CheckoutSteps, OrderSummary, summaryFromReservation, totalOf } from "../../booking-summary";
 import styles from "../../reservations.module.css";
@@ -12,7 +13,11 @@ export const metadata: Metadata = { title: "Payment" };
 
 export default async function PaymentPage({ params }: { params: Promise<{ reservationId: string }> }) {
   const { reservationId } = await params;
-  const reservation = await getReservationDetails(reservationId);
+  const customer = await getCurrentCustomer();
+  if (!customer) redirect(`/login?next=${encodeURIComponent(`/reservations/payment/${reservationId}`)}`);
+  const found = await getReservationDetails(reservationId);
+  // Another customer's booking is indistinguishable from a missing one.
+  const reservation = found?.customerId === customer.id ? found : null;
   if (!reservation) notFound();
   if (reservation.status === "CONFIRMED") redirect(`/reservations/confirmation/${reservation.id}`);
 
@@ -22,7 +27,7 @@ export default async function PaymentPage({ params }: { params: Promise<{ reserv
   return (
     <main className="page theme-light">
       <div className="container">
-        <CheckoutSteps current={2} />
+        <CheckoutSteps current={1} />
         <div className={styles.layout}>
           <div className={styles.main}>
             <h1>Payment</h1>
