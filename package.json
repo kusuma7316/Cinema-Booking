@@ -12,6 +12,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "db:seed": "node --env-file=.env prisma/seed.mjs",
+    "db:seed-demo": "node --env-file=.env scripts/seed-demo.mjs",
     "test:reservations": "node --env-file=.env scripts/test-reservations.mjs",
     "test:e2e": "playwright test",
     "test:e2e:report": "playwright show-report",
