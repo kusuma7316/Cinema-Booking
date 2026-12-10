@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import styles from "./auth.module.css";
 
 export function AuthForm({ mode, next }: { mode: "login" | "register"; next: string }) {
   const router = useRouter();
+  const id = useId(); // unique per form: Next keeps recently visited pages in the DOM, so fixed ids would collide
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const register = mode === "register";
@@ -41,21 +42,21 @@ export function AuthForm({ mode, next }: { mode: "login" | "register"; next: str
       <input type="hidden" name="next" value={next} />
       {register && (
         <div className={styles.field}>
-          <label htmlFor="displayName">Full name</label>
-          <input id="displayName" name="displayName" autoComplete="name" required maxLength={100} />
+          <label htmlFor={`${id}-name`}>Full name</label>
+          <input id={`${id}-name`} name="displayName" autoComplete="name" required maxLength={100} />
         </div>
       )}
       <div className={styles.field}>
-        <label htmlFor="email">Email</label>
-        <input id="email" name="email" type="email" autoComplete="email" required maxLength={254} />
+        <label htmlFor={`${id}-email`}>Email</label>
+        <input id={`${id}-email`} name="email" type="email" autoComplete="email" required maxLength={254} />
       </div>
       <div className={styles.field}>
         <div className={styles.labelRow}>
-          <label htmlFor="password">Password</label>
+          <label htmlFor={`${id}-password`}>Password</label>
           {!register && <Link href="/forgot-password" className="link">Forgot password?</Link>}
         </div>
-        <input id="password" name="password" type="password" autoComplete={register ? "new-password" : "current-password"} required minLength={register ? 8 : 1} maxLength={200} aria-describedby={register ? "password-hint" : undefined} />
-        {register && <span id="password-hint" className={styles.hint}>At least 8 characters.</span>}
+        <input id={`${id}-password`} name="password" type="password" autoComplete={register ? "new-password" : "current-password"} required minLength={register ? 8 : 1} maxLength={200} aria-describedby={register ? `${id}-hint` : undefined} />
+        {register && <span id={`${id}-hint`} className={styles.hint}>At least 8 characters.</span>}
       </div>
       {error && <p className="alert alert-danger" role="alert">{error}</p>}
       <button type="submit" className="btn btn-primary btn-block" disabled={busy} aria-busy={busy}>

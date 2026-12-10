@@ -30,7 +30,10 @@ npm run dev          # Start the development server
 npm run build        # Create a production build
 npm run lint         # Run code-quality checks
 npm run db:seed      # Restore deterministic fictional data
-npm run test:reservations  # Check the reservation API (needs npm run dev running)
+npm test             # Lint + every browser and API test (builds and starts its own server)
+npm run test:e2e     # Browser tests only (Playwright)
+npm run test:e2e:report  # Open the last HTML test report (with screenshots at 5 screen sizes)
+npm run test:reservations  # API checks only, against a server you started (default http://127.0.0.1:3000)
 docker compose down  # Stop the local PostgreSQL container
 ```
 
@@ -47,6 +50,16 @@ docker compose down  # Stop the local PostgreSQL container
 9. Unpaid holds expire automatically and their seats go back on sale.
 
 `npm run test:reservations` checks all of this against the running app, including concurrent bookings by several accounts.
+
+## Testing
+
+`npm test` runs lint, then Playwright, which builds the app, starts it on port 3123 and runs:
+
+- **Browser journeys** (`tests/e2e/`): browsing and search, seat selection and totals, the 10-seat limit, two customers competing for one seat, hold → declined payment → retry → ticket → PDF download, booking history, cancellation with refund, expired holds, unconfirmed accounts, URL tampering with other customers' bookings, sign-up with email confirmation, sign-in, lockout and password reset. Emails are read from Mailpit, exactly as a customer would.
+- **Responsive checks** at 320, 390, 768, 1024 and 1440px for What's on, the seat map, payment, ticket, My bookings and booking details. They check there's no sideways scrolling, the header stays on one row, the seat map fits and the main action is on screen. A screenshot of every page at every size is in the HTML report.
+- **API regression** (`scripts/test-reservations.mjs`): 53 checks covering concurrent bookings (including five customers racing for one seat), idempotency, payments, refunds, cancellation cut-off, ownership, tokens, PDFs and sign-in limits.
+
+Prerequisites: `docker compose up -d` (PostgreSQL and Mailpit) and seeded data (`npm run db:seed`). First time only: `npx playwright install chromium`. Tests only create `@example.test` customers and remove them afterwards.
 
 ### Email
 

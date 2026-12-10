@@ -15,9 +15,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <main className="page theme-light">
       <div className={`container ${styles.wrap}`}>
-        <section className={styles.panel} aria-labelledby="auth-title">
+        <section className={styles.panel}>
           <header>
-            <h1 id="auth-title">Sign in</h1>
+            <h1>Sign in</h1>
             <p>Sign in to book seats and see your tickets.</p>
           </header>
           <AuthForm mode="login" next={next} />

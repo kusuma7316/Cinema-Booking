@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { formatPrice } from "@/lib/format";
 import styles from "./page.module.css";
@@ -10,6 +10,7 @@ type Props = { reservationId: string; paid: boolean; amount: number; cutoffHours
 
 export function CancelBooking({ reservationId, paid, amount, cutoffHours }: Props) {
   const router = useRouter();
+  const titleId = useId();
   const [stage, setStage] = useState<"idle" | "confirm" | "busy">("idle");
   const [error, setError] = useState<string | null>(null);
 
@@ -39,8 +40,8 @@ export function CancelBooking({ reservationId, paid, amount, cutoffHours }: Prop
   }
 
   return (
-    <div className={styles.confirm} role="group" aria-labelledby="cancel-confirm-title">
-      <h3 id="cancel-confirm-title">{paid ? "Cancel this booking?" : "Release these seats?"}</h3>
+    <div className={styles.confirm} role="group" aria-labelledby={titleId}>
+      <h3 id={titleId}>{paid ? "Cancel this booking?" : "Release these seats?"}</h3>
       <p>
         {paid
           ? <>Your seats will be released and your ticket will stop working. <strong>{formatPrice(amount)}</strong> will be refunded to your original payment method.</>

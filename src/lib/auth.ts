@@ -89,7 +89,8 @@ export async function signInLocked(email: string, ip: string) {
   const since = new Date(Date.now() - LOGIN_LIMITS.windowMinutes * 60_000);
   const [byEmail, byIp] = await Promise.all([
     db.loginAttempt.count({ where: { email, createdAt: { gt: since } } }),
-    db.loginAttempt.count({ where: { ip, createdAt: { gt: since } } }),
+    // Without a known client address every visitor would share one bucket, letting anyone lock out everyone.
+    ip === "unknown" ? 0 : db.loginAttempt.count({ where: { ip, createdAt: { gt: since } } }),
   ]);
   return byEmail >= LOGIN_LIMITS.perEmail || byIp >= LOGIN_LIMITS.perIp;
 }

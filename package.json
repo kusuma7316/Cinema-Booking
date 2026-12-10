@@ -12,7 +12,10 @@
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "db:seed": "node --env-file=.env prisma/seed.mjs",
-    "test:reservations": "node --env-file=.env scripts/test-reservations.mjs"
+    "test:reservations": "node --env-file=.env scripts/test-reservations.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:report": "playwright show-report",
+    "test": "npm run lint && npm run test:e2e"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
@@ -28,6 +31,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^20",
     "@types/nodemailer": "^8.0.2",
     "@types/qrcode": "^1.5.6",

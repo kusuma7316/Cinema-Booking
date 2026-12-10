@@ -50,8 +50,8 @@ export default async function ProductionPage({ params }: { params: Promise<{ pro
           <p className={styles.synopsis}>{production.synopsis}</p>
         </header>
 
-        <section aria-labelledby="performances-title" className={styles.section}>
-          <h2 id="performances-title">Performances</h2>
+        <section aria-label="Performances" className={styles.section}>
+          <h2>Performances</h2>
           {production.performances.length === 0 ? (
             <p className={`muted ${styles.empty}`}>There are no upcoming performances. New dates will appear here when they go on sale.</p>
           ) : (

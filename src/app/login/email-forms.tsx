@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import styles from "./auth.module.css";
 
@@ -42,6 +42,7 @@ export function ResendVerificationButton({ next }: { next: string }) {
 }
 
 export function ForgotPasswordForm() {
+  const id = useId();
   const [state, setState] = useState<{ busy: boolean; sent?: string; error?: string }>({ busy: false });
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -67,8 +68,8 @@ export function ForgotPasswordForm() {
   return (
     <form className={styles.form} onSubmit={submit}>
       <div className={styles.field}>
-        <label htmlFor="email">Email</label>
-        <input id="email" name="email" type="email" autoComplete="email" required maxLength={254} />
+        <label htmlFor={`${id}-email`}>Email</label>
+        <input id={`${id}-email`} name="email" type="email" autoComplete="email" required maxLength={254} />
       </div>
       {state.error && <p className="alert alert-danger" role="alert">{state.error}</p>}
       <button type="submit" className="btn btn-primary btn-block" disabled={state.busy} aria-busy={state.busy}>
@@ -80,8 +81,9 @@ export function ForgotPasswordForm() {
 }
 
 export function ResetPasswordForm({ token }: { token: string }) {
+  const id = useId();
   const router = useRouter();
-  const [state, setState] = useState<{ busy: boolean; error?: string; mismatch?: boolean; done?: boolean }>({ busy: false });
+  const [state, setState] = useState<{ busy: boolean; error?: string; mismatch?: boolean }>({ busy: false });
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -94,8 +96,9 @@ export function ResetPasswordForm({ token }: { token: string }) {
     try {
       const { ok, body } = await postJson("/api/auth/reset-password", { token, password: form.get("password") });
       if (ok) {
-        setState({ busy: false, done: true });
-        router.refresh(); // header now shows the fresh session
+        // The link is used up now, so don't re-render it: go to the stable "done" page (and refresh the header's session).
+        router.replace("/reset-password?done=1");
+        router.refresh();
       } else {
         setState({ busy: false, error: body.error ?? SERVER_ERROR });
       }
@@ -104,36 +107,27 @@ export function ResetPasswordForm({ token }: { token: string }) {
     }
   }
 
-  if (state.done) {
-    return (
-      <div className={styles.form}>
-        <p className="alert alert-info" role="status">Your password has been changed and you&apos;re signed in. Any other devices have been signed out.</p>
-        <Link href="/productions" className="btn btn-primary btn-block">Continue</Link>
-      </div>
-    );
-  }
-
   return (
     <form className={styles.form} onSubmit={submit}>
       <div className={styles.field}>
-        <label htmlFor="password">New password</label>
-        <input id="password" name="password" type="password" autoComplete="new-password" required minLength={8} maxLength={200} aria-describedby="password-hint" />
-        <span id="password-hint" className={styles.hint}>At least 8 characters.</span>
+        <label htmlFor={`${id}-password`}>New password</label>
+        <input id={`${id}-password`} name="password" type="password" autoComplete="new-password" required minLength={8} maxLength={200} aria-describedby={`${id}-hint`} />
+        <span id={`${id}-hint`} className={styles.hint}>At least 8 characters.</span>
       </div>
       <div className={styles.field}>
-        <label htmlFor="confirmPassword">Confirm new password</label>
+        <label htmlFor={`${id}-confirm`}>Confirm new password</label>
         <input
-          id="confirmPassword"
+          id={`${id}-confirm`}
           name="confirmPassword"
           type="password"
           autoComplete="new-password"
           required
           maxLength={200}
           aria-invalid={Boolean(state.mismatch)}
-          aria-describedby={state.mismatch ? "confirm-error" : undefined}
+          aria-describedby={state.mismatch ? `${id}-error` : undefined}
           onChange={() => state.mismatch && setState({ busy: false })}
         />
-        {state.mismatch && <span id="confirm-error" className={styles.fieldError} role="alert">The passwords don&apos;t match.</span>}
+        {state.mismatch && <span id={`${id}-error`} className={styles.fieldError} role="alert">The passwords don&apos;t match.</span>}
       </div>
       {state.error && <p className="alert alert-danger" role="alert">{state.error} <Link href="/forgot-password">Request a new link</Link></p>}
       <button type="submit" className="btn btn-primary btn-block" disabled={state.busy} aria-busy={state.busy}>

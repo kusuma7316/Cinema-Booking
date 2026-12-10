@@ -92,4 +92,13 @@
   .bandHeader { margin-inline: 18px; }
 }
 
+/* Very small phones: 24px seats (the WCAG 2.2 minimum target) let all 8 seats and the aisle fit without scrolling. */
+@media (max-width: 360px) {
+  .map { padding: 14px 8px; }
+  .seating { --seat: 24px; --gap: 3px; }
+  .seat { border-radius: 7px 7px 4px 4px; font-size: 10px; }
+  .rowLabel { width: 12px; }
+  .bandHeader { margin-inline: 15px; font-size: var(--text-xs); }
+}
+
 @keyframes rise { from { transform: translateY(100%); } }

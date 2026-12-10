@@ -545,6 +545,17 @@ const tests = {
     await query("UPDATE login_attempts SET created_at = now() - interval '16 minutes' WHERE email = $1", [email]);
     assert.equal((await api("/api/auth/login", { email, password: PASSWORD })).status, 200, "the lock lifts after 15 minutes");
   },
+  async "the per-address limit applies to known addresses only"() {
+    // 50 failures from one address lock it; with no address header nobody shares a bucket.
+    const ip = `203.0.113.${Math.floor(Math.random() * 250)}`;
+    const login = (body, headers = {}) => fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+    await query("INSERT INTO login_attempts (id, email, ip) SELECT gen_random_uuid(), 'flood-' || g || '@example.test', $1 FROM generate_series(1, 50) g", [ip]);
+    const { email } = await signUp();
+    assert.equal((await login({ email, password: PASSWORD }, { "X-Forwarded-For": ip })).status, 429, "a flooded address is locked");
+    assert.equal((await login({ email, password: PASSWORD }, { "X-Forwarded-For": "198.51.100.7" })).status, 200, "other addresses are unaffected");
+    await query("INSERT INTO login_attempts (id, email, ip) SELECT gen_random_uuid(), 'flood-u' || g || '@example.test', 'unknown' FROM generate_series(1, 60) g");
+    assert.equal((await login({ email, password: PASSWORD })).status, 200, "no shared 'unknown' bucket");
+  },
   async "a successful sign-in resets the failure count"() {
     const { email } = await signUp();
     for (let i = 0; i < 4; i += 1) await api("/api/auth/login", { email, password: "wrong-password" });

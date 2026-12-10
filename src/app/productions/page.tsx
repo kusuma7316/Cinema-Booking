@@ -11,13 +11,18 @@ export const metadata: Metadata = { title: "What's on" };
 
 const SHOWTIMES_PER_ROW = 4;
 
-export default async function ProductionsPage() {
+type Props = { searchParams: Promise<{ q?: string; type?: string }> };
+
+export default async function ProductionsPage({ searchParams }: Props) {
   await connection(); // render per request: "upcoming" depends on the current time
   const now = new Date();
+  const { q, type: rawType } = await searchParams;
+  const search = q?.trim().slice(0, 100) ?? "";
+  const type = rawType === "FILM" || rawType === "THEATRE" ? rawType : null;
   const [venue, productions] = await Promise.all([
     db.venue.findFirst({ select: { name: true, addressLabel: true } }),
     db.production.findMany({
-      where: { active: true },
+      where: { active: true, ...(search && { title: { contains: search, mode: "insensitive" } }), ...(type && { productionType: type }) },
       include: {
         performances: {
           where: { status: "SCHEDULED", startsAt: { gt: now } },
@@ -37,8 +42,25 @@ export default async function ProductionsPage() {
           {venue && <p className="muted">{venue.name} · {venue.addressLabel}</p>}
         </header>
 
+        <form className={styles.filters} role="search" action="/productions">
+          <label className={styles.grow}>
+            <span className="visually-hidden">Search by title</span>
+            <input name="q" type="search" placeholder="Search by title" defaultValue={search} maxLength={100} />
+          </label>
+          {/* aria-label, not a wrapping label: a wrapping label would fold the option texts into the name */}
+          <select name="type" aria-label="Type" defaultValue={type ?? ""}>
+            <option value="">Films and theatre</option>
+            <option value="FILM">Films</option>
+            <option value="THEATRE">Theatre</option>
+          </select>
+          <button type="submit" className="btn btn-secondary">Search</button>
+          {(search || type) && <Link href="/productions" className="link">Clear</Link>}
+        </form>
+
         {productions.length === 0 ? (
-          <p className={styles.empty}>No productions are on sale right now. New dates are added regularly, so please check back soon.</p>
+          <p className={styles.empty}>
+            {search || type ? <>Nothing matches your search. <Link href="/productions" className="link">Show everything that&apos;s on</Link></> : "No productions are on sale right now. New dates are added regularly, so please check back soon."}
+          </p>
         ) : (
           <ul className={styles.list}>
             {productions.map((production) => {

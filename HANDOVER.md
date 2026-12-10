@@ -77,6 +77,8 @@ Run these commands after setup:
 docker compose ps
 npm run lint
 npm run build
+npx playwright install chromium   # first time only
+npm test
 ```
 
 The PostgreSQL container should report `healthy`, and lint/build should complete without errors.

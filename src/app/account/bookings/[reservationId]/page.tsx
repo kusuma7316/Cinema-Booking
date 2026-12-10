@@ -65,8 +65,8 @@ export default async function BookingDetailsPage({ params }: { params: Promise<{
               </section>
             )}
 
-            <section className={styles.panel} aria-labelledby="actions-title">
-              <h2 id="actions-title">Manage booking</h2>
+            <section className={styles.panel} aria-label="Manage booking">
+              <h2>Manage booking</h2>
               <div className={styles.actions}>
                 {category === "upcoming" && (
                   <>
@@ -84,8 +84,8 @@ export default async function BookingDetailsPage({ params }: { params: Promise<{
               ) : null}
             </section>
 
-            <section className={styles.panel} aria-labelledby="payments-title">
-              <h2 id="payments-title">Payments</h2>
+            <section className={styles.panel} aria-label="Payments">
+              <h2>Payments</h2>
               {reservation.payments.length === 0 ? (
                 <p className="muted">No payments for this booking.</p>
               ) : (

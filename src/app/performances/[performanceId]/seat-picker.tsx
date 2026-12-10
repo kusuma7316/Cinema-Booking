@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import { formatPrice, seatTypeName, toPence } from "@/lib/format";
 import styles from "./page.module.css";
@@ -47,6 +47,7 @@ const CheckIcon = () => (
 
 export function SeatPicker({ performanceId, seats, signedIn, verified, initialSelected }: Props) {
   const router = useRouter();
+  const summaryTitleId = useId();
   const [statuses, setStatuses] = useState(() => Object.fromEntries(seats.map((seat) => [seat.id, seat.status])));
   const [selected, setSelected] = useState(() => initialSelected.filter((id) => statuses[id] === "AVAILABLE").slice(0, MAX_SEATS));
   const [notice, setNotice] = useState<string | null>(null);
@@ -184,8 +185,8 @@ export function SeatPicker({ performanceId, seats, signedIn, verified, initialSe
         </div>
       </section>
 
-      <aside className={styles.summary} aria-labelledby="summary-title">
-        <h2 id="summary-title">Your seats</h2>
+      <aside className={styles.summary} aria-labelledby={summaryTitleId}>
+        <h2 id={summaryTitleId}>Your seats</h2>
         {selectedSeats.length === 0 ? (
           <p className="muted">Choose up to {MAX_SEATS} seats on the map. Prices are per seat and set by row.</p>
         ) : (

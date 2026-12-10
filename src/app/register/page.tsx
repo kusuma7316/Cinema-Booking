@@ -15,9 +15,9 @@ export default async function RegisterPage({ searchParams }: { searchParams: Pro
   return (
     <main className="page theme-light">
       <div className={`container ${styles.wrap}`}>
-        <section className={styles.panel} aria-labelledby="auth-title">
+        <section className={styles.panel}>
           <header>
-            <h1 id="auth-title">Create an account</h1>
+            <h1>Create an account</h1>
             <p>One account keeps your bookings and tickets together.</p>
           </header>
           <AuthForm mode="register" next={next} />

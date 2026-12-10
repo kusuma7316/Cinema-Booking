@@ -36,8 +36,8 @@ export function OrderSummary({ title, venue, startsAt, seats, details = [] }: Su
   const totalPence = sorted.reduce((sum, seat) => sum + toPence(seat.unitPrice), 0);
 
   return (
-    <aside className={styles.summary} aria-labelledby="order-summary-title">
-      <h2 id="order-summary-title">Order summary</h2>
+    <aside className={styles.summary} aria-label="Order summary">
+      <h2>Order summary</h2>
       <div className={styles.show}>
         <strong>{title}</strong>
         <time dateTime={startsAt.toISOString()}>{formatDate(startsAt)} · <span className="num">{formatTime(startsAt)}</span></time>

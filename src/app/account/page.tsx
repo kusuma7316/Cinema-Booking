@@ -48,8 +48,10 @@ export default async function AccountPage({ searchParams }: Props) {
           </nav>
           <form className={styles.search} role="search" action="/account">
             {active !== "all" && <input type="hidden" name="status" value={active} />}
-            <label htmlFor="q" className="visually-hidden">Booking reference</label>
-            <input id="q" name="q" type="search" placeholder="Search by reference, e.g. KB-1A2B3C4D" defaultValue={q ?? ""} maxLength={20} />
+            <label>
+              <span className="visually-hidden">Booking reference</span>
+              <input name="q" type="search" placeholder="Search by reference, e.g. KB-1A2B3C4D" defaultValue={q ?? ""} maxLength={20} />
+            </label>
             <button type="submit" className="btn btn-secondary">Search</button>
           </form>
         </div>
