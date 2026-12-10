@@ -168,6 +168,8 @@ model Reservation {
   @@map("reservations")
 }
 
+// Also enforced in SQL (see migration add_integrity_constraints; Prisma can't express partial indexes):
+// a seat can be in only one ACTIVE reservation_seat at a time, and unit prices are never negative.
 model ReservationSeat {
   id                String                @id @default(uuid()) @db.Uuid
   reservationId     String                @map("reservation_id") @db.Uuid
@@ -179,6 +181,7 @@ model ReservationSeat {
   performanceSeat   PerformanceSeat       @relation(fields: [performanceSeatId], references: [id], onDelete: Restrict)
 
   @@unique([reservationId, performanceSeatId])
+  @@index([performanceSeatId])
   @@map("reservation_seats")
 }
 
@@ -235,5 +238,6 @@ model LoginAttempt {
 
   @@index([email, createdAt])
   @@index([ip, createdAt])
+  @@index([createdAt])
   @@map("login_attempts")
 }

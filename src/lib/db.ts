@@ -20,7 +20,8 @@ function createPrismaClient() {
     throw new Error("DATABASE_URL is not configured.");
   }
 
-  return new PrismaClient({ adapter: new PrismaPg(connectionString) });
+  // PRISMA_QUERY_LOG=1 prints each SQL statement (used to count queries per page in the performance audit).
+  return new PrismaClient({ adapter: new PrismaPg(connectionString), log: process.env.PRISMA_QUERY_LOG ? ["query"] : [] });
 }
 
 export const db = globalForPrisma.prisma ?? createPrismaClient();

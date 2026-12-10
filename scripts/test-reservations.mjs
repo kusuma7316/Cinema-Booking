@@ -572,6 +572,54 @@ const tests = {
     assert.equal((await api("/api/auth/reset-password", { token, password: "a-brand-new-password" })).status, 200);
     assert.equal((await api("/api/auth/login", { email, password: "a-brand-new-password" })).status, 200);
   },
+
+  // ---- Security audit (Step 8) ----
+  async "security headers are sent and the framework isn't advertised"() {
+    for (const path of ["/productions", `/api/performances/${performanceId}/seats`]) {
+      const response = await fetch(`${baseUrl}${path}`);
+      const csp = response.headers.get("content-security-policy") ?? "";
+      for (const directive of ["default-src 'self'", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'self'"]) {
+        assert.ok(csp.includes(directive), `${path}: CSP missing ${directive}`);
+      }
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff", path);
+      assert.equal(response.headers.get("x-frame-options"), "DENY", path);
+      assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin", path);
+      assert.ok(response.headers.get("permissions-policy")?.includes("camera=()"), path);
+      assert.equal(response.headers.get("x-powered-by"), null, path);
+    }
+  },
+  async "API writes from another website are refused"() {
+    const { email } = await signUp();
+    const from = (origin) => fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify({ email, password: PASSWORD }) });
+    const evil = await from("https://evil.example");
+    assert.equal(evil.status, 403);
+    assert.equal(evil.headers.get("set-cookie"), null, "no session is created");
+    assert.equal((await from(new URL(baseUrl).origin)).status, 200, "same-site requests still work");
+  },
+  async "one customer can't hold more than 10 seats at once"() {
+    const { cookie } = await signUp();
+    const seats = await freeSeats(11);
+    assert.equal((await post(booking(seats.slice(0, 6)), cookie)).status, 201);
+    assert.equal((await post(booking(seats.slice(6, 10)), cookie)).status, 201);
+    const extra = await post(booking(seats.slice(10)), cookie);
+    assert.equal(extra.status, 429);
+    assert.match(extra.body.error, /already have seats on hold/);
+    assert.equal(await seatStatus(seats[10]), "AVAILABLE");
+  },
+  async "the database itself refuses double bookings and negative money"() {
+    const [seat] = await freeSeats(1);
+    const held = await hold([seat]);
+    const sqlError = async (text, params) => {
+      try { await query(text, params); return null; } catch (error) { return error.code; }
+    };
+    // A second active booking row for the same seat (bypassing the application) is rejected: unique violation.
+    const other = await hold(await freeSeats(1)); // someone else's booking for a different seat
+    assert.equal(await sqlError("INSERT INTO reservation_seats (id, reservation_id, performance_seat_id, unit_price) VALUES (gen_random_uuid(), $1, $2, 10)", [other.id, seat]), "23505");
+    // A second pending or settled payment for one booking is rejected too.
+    assert.equal(await sqlError("INSERT INTO payments (id, reservation_id, amount, reference, updated_at) VALUES (gen_random_uuid(), $1, 1, $2, now())", [held.id, `PAY-${randomUUID()}`]), "23505");
+    // Negative money is a check violation.
+    assert.equal(await sqlError("UPDATE performance_seats SET unit_price = -1 WHERE id = $1", [seat]), "23514");
+  },
 };
 
 let failed = 0;

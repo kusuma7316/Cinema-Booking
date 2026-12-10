@@ -7,6 +7,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { db } from "@/lib/db";
 
 export const HOLD_MINUTES = 10;
+export const MAX_HELD_SEATS_PER_CUSTOMER = 10; // stops one account holding a whole house, again and again
 
 export const reservationRequestSchema = z.object({
   performanceId: z.uuid(),
@@ -96,6 +97,13 @@ export async function createReservation(input: ReservationRequest, customerId: s
       if (seats.length !== seatIds.length) throw new BookingError("One or more seats do not belong to this performance.", 400);
       if (seats.some((seat) => seat.status !== "AVAILABLE")) {
         throw new BookingError("Sorry, one or more of these seats has just been taken. Please choose different seats.", 409);
+      }
+
+      const alreadyHeld = await tx.reservationSeat.count({
+        where: { status: "ACTIVE", reservation: { customerId: customer.id, status: "PENDING_PAYMENT", expiresAt: { gt: new Date() } } },
+      });
+      if (alreadyHeld + seats.length > MAX_HELD_SEATS_PER_CUSTOMER) {
+        throw new BookingError(`You already have seats on hold. Complete or cancel that booking first (up to ${MAX_HELD_SEATS_PER_CUSTOMER} seats can be held at once).`, 429);
       }
 
       // Prices come from the database, never from the browser.
@@ -196,7 +204,7 @@ export async function getReservationDetails(id: string) {
   return db.reservation.findUnique({
     where: { id },
     include: {
-      customer: true,
+      customer: { select: { id: true, displayName: true, email: true } }, // never load the password hash for display
       performance: { include: { production: true, auditorium: { include: { venue: true } } } },
       seats: { include: { performanceSeat: { include: { seat: true } } } },
       payments: { orderBy: { createdAt: "asc" } },
@@ -294,9 +302,11 @@ export const canCancelOnline = (reservation: { status: string; performance: { st
   reservation.status === "PENDING_PAYMENT" ||
   (reservation.status === "CONFIRMED" && reservation.performance.startsAt.getTime() - Date.now() > CANCELLATION_CUTOFF_HOURS * 3_600_000);
 
+// ponytail: newest 500 only; add pagination if a single customer ever gets near that many bookings.
 export async function listCustomerReservations(customerId: string) {
   return db.reservation.findMany({
     where: { customerId },
+    take: 500,
     include: {
       performance: { include: { production: true, auditorium: { include: { venue: true } } } },
       seats: { include: { performanceSeat: { include: { seat: true } } } },

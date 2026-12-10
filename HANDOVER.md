@@ -24,6 +24,9 @@ cinema-booking/
 │   └── migrations/
 ├── public/
 ├── scripts/
+├── tests/
+├── docs/
+├── playwright.config.ts
 └── src/
 ```
 

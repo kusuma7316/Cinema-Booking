@@ -1,5 +1,6 @@
 import { hashPassword, registerSchema, safeNextPath, sendVerification, startSession } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { logError } from "@/lib/log";
 
 const EXISTS = "An account with this email already exists. Sign in instead.";
 
@@ -33,6 +34,6 @@ export async function POST(request: Request) {
 
   await startSession(customer.id);
   // A mail outage shouldn't lose the account: the customer can resend from the verify page.
-  await sendVerification(customer, safeNextPath(body?.next)).catch((error) => console.error("Verification email failed", error));
+  await sendVerification(customer, safeNextPath(body?.next)).catch((error) => logError("verification-email", error));
   return Response.json({ data: { id: customer.id, displayName: customer.displayName, emailVerified: false } }, { status: 201 });
 }
