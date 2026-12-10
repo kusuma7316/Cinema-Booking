@@ -42,12 +42,16 @@ export default async function ProductionPage({ params }: { params: Promise<{ pro
         </nav>
 
         <header className={styles.hero}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- admin-uploaded poster */}
+          {production.posterUrl && <img src={production.posterUrl} alt={`Poster for ${production.title}`} className={styles.poster} />}
+          <div>
           <div className={styles.meta}>
             <span className="badge">{production.productionType === "FILM" ? "Film" : "Theatre"}</span>
             <span className="muted">{production.runtimeMinutes} min</span>
           </div>
           <h1>{production.title}</h1>
           <p className={styles.synopsis}>{production.synopsis}</p>
+          </div>
         </header>
 
         <section aria-label="Performances" className={styles.section}>

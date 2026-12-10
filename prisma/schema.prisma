@@ -106,6 +106,7 @@ model Production {
   productionType ProductionType @map("production_type")
   synopsis       String
   runtimeMinutes Int            @map("runtime_minutes")
+  posterUrl      String?        @map("poster_url")
   active         Boolean        @default(true)
   performances   Performance[]
 

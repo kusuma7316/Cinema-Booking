@@ -52,6 +52,18 @@ docker compose down  # Stop the local PostgreSQL container
 
 `npm run test:reservations` checks all of this against the running app, including concurrent bookings by several accounts.
 
+## Admin: movies, theaters, shows and prices
+
+Admins manage everything customers can book at `/admin` (an **Admin** link appears in the header for them):
+
+- **Theaters**: add a theater, then its screens. A screen is built from rows × seats per row; the back rows are VIP, the rows in front of them Premium, the rest Standard.
+- **Movies**: title, film or theatre, running time, description, poster image, and whether it is on sale.
+- **Shows**: pick a title and screen, the date and time (UK time), and the price of each seat category. Shows can't overlap on the same screen, and a show with bookings can't be deleted.
+
+Who is an admin: list their emails, comma-separated, in `ADMIN_EMAILS` (`.env` locally, Environment Variables on Vercel). The account must exist and have a confirmed email address.
+
+Posters are stored in Vercel Blob in production: in Vercel open **Storage → Create → Blob**, connect it to the project, and redeploy (this adds `BLOB_READ_WRITE_TOKEN`). Locally, without that token, posters are saved to `public/uploads`.
+
 ## Testing
 
 `npm test` runs lint, then Playwright, which builds the app, starts it on port 3123 and runs:

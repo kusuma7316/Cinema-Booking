@@ -9,7 +9,8 @@ const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  // Posters uploaded by admins are served from Vercel Blob.
+  "img-src 'self' data: blob: https://*.public.blob.vercel-storage.com",
   "font-src 'self'",
   "connect-src 'self'",
   "object-src 'none'",
@@ -34,6 +35,11 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  // Poster uploads go through a Server Action; Vercel caps request bodies at 4.5 MB.
+  experimental: { serverActions: { bodySizeLimit: "4.5mb" } },
+  async redirects() {
+    return [{ source: "/admin", destination: "/admin/shows", permanent: false }];
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

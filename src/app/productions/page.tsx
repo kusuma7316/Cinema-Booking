@@ -20,7 +20,7 @@ export default async function ProductionsPage({ searchParams }: Props) {
   const search = q?.trim().slice(0, 100) ?? "";
   const type = rawType === "FILM" || rawType === "THEATRE" ? rawType : null;
   const [venue, productions] = await Promise.all([
-    db.venue.findFirst({ select: { name: true, addressLabel: true } }),
+    db.venue.findMany({ select: { name: true, addressLabel: true }, orderBy: { name: "asc" }, take: 2 }),
     db.production.findMany({
       where: { active: true, ...(search && { title: { contains: search, mode: "insensitive" } }), ...(type && { productionType: type }) },
       include: {
@@ -39,7 +39,8 @@ export default async function ProductionsPage({ searchParams }: Props) {
       <div className="container">
         <header className={styles.heading}>
           <h1>What&apos;s on</h1>
-          {venue && <p className="muted">{venue.name} · {venue.addressLabel}</p>}
+          {/* One theater: name it here. Several: each show's page says where it is. */}
+          {venue.length === 1 && <p className="muted">{venue[0].name} · {venue[0].addressLabel}</p>}
         </header>
 
         <form className={styles.filters} role="search" action="/productions">
@@ -68,6 +69,9 @@ export default async function ProductionsPage({ searchParams }: Props) {
               const hasMore = production.performances.length > SHOWTIMES_PER_ROW;
               return (
                 <li key={production.id} className={styles.item}>
+                  <div className={styles.lead}>
+                  {/* eslint-disable-next-line @next/next/no-img-element -- admin-uploaded poster, already sized for display */}
+                  {production.posterUrl && <img src={production.posterUrl} alt="" className={styles.poster} loading="lazy" />}
                   <div className={styles.info}>
                     <div className={styles.meta}>
                       <span className="badge">{production.productionType === "FILM" ? "Film" : "Theatre"}</span>
@@ -75,6 +79,7 @@ export default async function ProductionsPage({ searchParams }: Props) {
                     </div>
                     <h2><Link href={`/productions/${production.id}`} className={styles.title}>{production.title}</Link></h2>
                     <p className={styles.synopsis}>{production.synopsis}</p>
+                  </div>
                   </div>
                   <div className={styles.times}>
                     {showtimes.length ? (

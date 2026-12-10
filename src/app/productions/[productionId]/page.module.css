@@ -1,4 +1,6 @@
-.hero { padding-bottom: 32px; border-bottom: 1px solid var(--line); }
+.hero { display: flex; align-items: flex-start; gap: 28px; padding-bottom: 32px; border-bottom: 1px solid var(--line); }
+.poster { flex: none; width: 160px; aspect-ratio: 2 / 3; border-radius: var(--radius); object-fit: cover; background: var(--surface); }
+@media (max-width: 560px) { .hero { flex-direction: column; } .poster { width: 120px; } }
 .meta { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; font-size: var(--text-sm); }
 .synopsis { max-width: 65ch; margin-top: 12px; color: var(--muted); font-size: var(--text-lg); }
 

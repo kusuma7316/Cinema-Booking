@@ -13,3 +13,23 @@ export const seatTypeNames: Record<string, string> = { STANDARD: "Standard", PRE
 export const seatTypeName = (seatType: string) => seatTypeNames[seatType] ?? seatType;
 
 export const toPence = (value: number | string | { toString(): string }) => Math.round(Number(value.toString()) * 100);
+
+const londonOffsetMs = (instant: number) => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+      .formatToParts(instant)
+      .map((part) => [part.type, part.value]),
+  );
+  return Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute) - Math.floor(instant / 60_000) * 60_000;
+};
+
+/** "2026-07-01T19:30" typed as UK wall-clock time (what an admin means) → the real instant. Null if malformed. */
+export function londonToUtc(local: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
+  if (!match) return null;
+  const wall = Date.UTC(+match[1], +match[2] - 1, +match[3], +match[4], +match[5]);
+  // Two passes settle the offset across a GMT/BST change.
+  let instant = wall - londonOffsetMs(wall);
+  instant = wall - londonOffsetMs(instant);
+  return new Date(instant);
+}

@@ -53,3 +53,6 @@ next-env.d.ts
 /test-results/
 /playwright-report/
 /blob-report/
+
+# admin poster uploads in local development (production uses Vercel Blob)
+/public/uploads
